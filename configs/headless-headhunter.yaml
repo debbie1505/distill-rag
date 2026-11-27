@@ -16,3 +16,19 @@ ingest:
   # YouTube blocked us after ~24 requests at 1.5s. Go slow and let reruns resume.
   delay_seconds: 10        # pause between transcript requests (randomized ±50%)
   max_retries: 2           # retries for temporary network errors
+
+# Optional: these are the defaults.
+chunking:
+  target_words: 200
+  overlap_words: 40
+  span_words: 30
+
+embedding:
+  provider: voyage          # needs VOYAGE_API_KEY; first 200M tokens free (this channel is ~4M)
+  model: voyage-4-lite
+  dimensions: 1024
+
+retrieval:
+  top_k: 8
+  candidates: 50
+  max_per_document: 2

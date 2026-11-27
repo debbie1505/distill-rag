@@ -1,11 +1,11 @@
 # distill-rag
 Distills all the information from a source/the internet to your own personal knowledge base where you can have access to knowledge that will otherwise take hours to consume on your computer that you can query anytime
 
-**Status:** milestones 1–2 of 6 are done (config + ingestion, chunking). Indexing, grounded Q&A, resume review and evaluation come next.
+**Status:** milestones 1–3 of 6 are done (ingestion, chunking, hybrid search). Grounded Q&A, resume review and evaluation come next.
 
 ## Setup
 
-Requires Python 3.11–3.13 (PyTorch, used for embeddings later, doesn't support 3.14+ yet).
+Requires Python 3.11–3.13, and a [Voyage AI](https://dashboard.voyageai.com) API key for embeddings (`export VOYAGE_API_KEY=...`). The first 200M tokens are free; one 585-video channel is about 4M.
 
 ```bash
 python3.13 -m venv .venv
@@ -25,7 +25,10 @@ distill ingest -c configs/headless-headhunter.yaml --dry-run    # show what woul
 distill ingest -c configs/headless-headhunter.yaml --limit 20   # fetch up to 20 new items
 distill ingest -c configs/headless-headhunter.yaml               # fetch everything left
 distill ingest -c configs/headless-headhunter.yaml --retry-failed
-distill chunk  -c configs/headless-headhunter.yaml --sample 2   # build chunks, print 2 examples
+distill chunk  -c configs/headless-headhunter.yaml --sample 2   # preview chunks, print 2 examples
+distill index  -c configs/headless-headhunter.yaml              # chunk + embed (only new chunks cost anything)
+distill search -c configs/headless-headhunter.yaml "should I list my GPA"
+distill search -c configs/headless-headhunter.yaml "CI/CD" --mode keyword   # compare: vector | keyword | hybrid
 distill status -c configs/headless-headhunter.yaml
 ```
 
@@ -34,15 +37,21 @@ Ingestion is resumable: rerun the same command and it fetches only what isn't on
 ## Design
 
 ```
-config (YAML) ──► source adapter ──► Document / Segment ──► chunker ──► Chunk / span
-                  youtube             (shared format)        words,      (citable unit)
-                  youtube_search      documents/*.json       not seconds  chunks.jsonl
+config (YAML) ──► source adapter ──► Document / Segment ──► chunker ──► Chunk / span ──► embedder ──► index
+                  youtube             (shared format)        words,      (citable unit)    Voyage       vectors.npy
+                  youtube_search      documents/*.json       not seconds  chunks.jsonl     (swappable)  + BM25 at load
+
+query ──► vector search (meaning) ─┐
+      └─► keyword search (BM25) ───┴─► reciprocal rank fusion ──► max 2 per video ──► top k
 ```
 
 - **Shared format (`models.py`).** Every adapter produces `Document`s made of `Segment`s. In memory, a segment carries its text, a ready-made deep `link`, a human `label` ("5:12") and a sortable `position`, so later stages never branch on source type.
 - **Compact storage.** On disk, a document stores a `link_template` and `label_style` once, and each segment is just `[position, text]`; links are rebuilt on load. Segments whose links don't fit the template are stored in full. This cut storage by 70% (about 18 MB for 585 videos).
 - **Search adapter (`youtube_search`).** For a topic across many creators: search YouTube, filter on metadata from the listing (duration, views, channel allow/deny lists), cap with `max_results`, and only then download transcripts. Both YouTube adapters produce the same document IDs, so a video found twice is downloaded once.
 - **Chunking (`chunking.py`).** Segments are grouped into ~200-word chunks (with a 40-word overlap) that prefer to end at a sentence. Each chunk is split into ~30-word *spans* with their own links, so a citation can point at the exact ~10-second moment.
+- **Embeddings (`embeddings.py`).** An `Embedder` interface with a Voyage AI provider (`voyage-4-lite`, 1024 dims) instead of a local model, which would mean ~1 GB of PyTorch and model files. Swapping providers is a config change plus one class. The `hash` provider works offline for tests (`--embedder hash`), but its quality is poor.
+- **Index (`index.py`).** Vectors are stored as float16 (~2 KB per chunk) and cached by a hash of each chunk's text, so re-indexing after new videos arrive embeds only the new chunks. A stale index, or one built with a different model, is detected rather than silently mixed.
+- **Hybrid search (`search.py`).** Vector search finds paraphrases, and BM25 finds exact terms (GPA, C++, CI/CD). They're fused by rank (RRF), which needs no score tuning, then capped at 2 results per video for diversity. `--mode` lets you compare them.
 - **Adapters (`sources/`).** Each adapter has two jobs: `list_items` (cheap, one request) and `fetch` (slow, one request per item). Keeping them apart is what makes resuming trivial: list everything, subtract what's on disk, fetch the rest.
 - **Error classes (`sources/base.py`).** `PermanentError` (no captions, members-only): recorded and skipped next time. `TransientError` (network): retried with backoff. `BlockedError` (rate limited): stops the whole run immediately.
 - **Storage (`store.py`).** One JSON file per document, written to a temp file and then renamed, so a crash or Ctrl-C never leaves a half-written file.
@@ -57,4 +66,5 @@ Write a `SourceAdapter` subclass in `src/distill_rag/sources/`, register it in `
 - Captions are auto-generated, with errors like "résés" for "resumes".
 - YouTube blocked transcript requests after about 24 fetches in a few minutes at a 1.5 s delay. The default delay is now 10 s; the full channel takes a few slow runs.
 - At scale the limit is requests, not disk: 25,000 videos is a few GB of text but far too many transcript requests for one IP. Hence search, filter, cap, then download.
+- The creator's "become a member" promo segments show up as noise in keyword results. They'll need filtering before answers are generated.
 - YouTube's search listing reports no upload dates, so the search adapter has no date filter (looking dates up would cost a request per video).

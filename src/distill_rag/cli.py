@@ -7,8 +7,13 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+import dataclasses
+
 from .chunking import chunk_document, read_chunks, write_chunks
 from .config import ConfigError, load_config
+from .embeddings import EmbeddingError, make_embedder
+from .index import Index, IndexNotReady, build_index
+from .search import MODES, Retriever
 from .ingest import ingest
 from .store import DocumentStore
 
@@ -88,6 +93,54 @@ def cmd_chunk(args) -> int:
     return 0
 
 
+def _embedder_for(config, override: str | None):
+    cfg = config.embedding
+    if override:  # e.g. --embedder hash, to try things without an API key
+        cfg = dataclasses.replace(cfg, provider=override, model=override if override == "hash" else cfg.model)
+    return make_embedder(cfg)
+
+
+def cmd_index(args) -> int:
+    config = load_config(args.config)
+    store = _store_for(config, args.data_dir)
+    docs = list(store)
+    if not docs:
+        print("No documents yet. Run `distill ingest` first.")
+        return 1
+    embedder = _embedder_for(config, args.embedder)
+
+    # Re-chunk first, so the index always matches the current documents and settings.
+    chunks = [c for doc in docs for c in chunk_document(doc, config.chunking)]
+    write_chunks(store.root, chunks, config.chunking)
+    report = build_index(store.root, chunks, embedder)
+
+    print(f"Indexed {report.chunks:,} chunks from {len(docs)} documents: "
+          f"{report.embedded:,} embedded, {report.reused:,} reused from the previous index.")
+    if report.tokens:
+        print(f"  {report.tokens:,} tokens sent to {config.embedding.provider} "
+              f"(voyage-4-lite: $0.02 per million after the free 200M)")
+    size_mb = (store.root / "index" / "vectors.npy").stat().st_size / 1e6
+    print(f"  index size: {size_mb:.1f} MB")
+    return 0
+
+
+def cmd_search(args) -> int:
+    config = load_config(args.config)
+    store = _store_for(config, args.data_dir)
+    retriever = Retriever(Index.load(store.root), _embedder_for(config, args.embedder), config.retrieval)
+    hits = retriever.search(args.query, k=args.k, mode=args.mode)
+    if not hits:
+        print("No results.")
+        return 0
+    for n, hit in enumerate(hits, start=1):
+        c = hit.chunk
+        preview = " ".join(c.text.split()[: args.words])
+        print(f"{n}. {c.title}  [{c.label}]  ({hit.found_by})")
+        print(f"   {c.link}")
+        print(f"   {preview}{' ...' if c.word_count > args.words else ''}\n")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="distill", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -109,6 +162,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--seed", type=int, default=0, help="random seed for --sample")
     p.set_defaults(func=cmd_chunk)
 
+    p = sub.add_parser("index", help="chunk the documents and build the search index (embeds new chunks only)")
+    add_common(p)
+    p.add_argument("--embedder", choices=["voyage", "hash"], help="override the config's embedding provider")
+    p.set_defaults(func=cmd_index)
+
+    p = sub.add_parser("search", help="hybrid search over the index (no LLM): shows what retrieval finds")
+    add_common(p)
+    p.add_argument("query")
+    p.add_argument("-k", type=int, help="number of results (default: retrieval.top_k)")
+    p.add_argument("--mode", choices=MODES, default="hybrid", help="compare retrievers (default: hybrid)")
+    p.add_argument("--words", type=int, default=45, help="words of each result to show")
+    p.add_argument("--embedder", choices=["voyage", "hash"], help="override the config's embedding provider")
+    p.set_defaults(func=cmd_search)
+
     p = sub.add_parser("status", help="show what is stored for a knowledge base")
     add_common(p)
     p.set_defaults(func=cmd_status)
@@ -121,6 +188,9 @@ def main(argv: list[str] | None = None) -> int:
         return args.func(args)
     except ConfigError as exc:
         print(f"Config error: {exc}", file=sys.stderr)
+        return 1
+    except (EmbeddingError, IndexNotReady) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
         return 1
 
 

@@ -39,6 +39,34 @@ class ChunkConfig:
             raise ValueError("overlap_words must be smaller than target_words")
 
 
+EMBEDDING_PROVIDERS = ("voyage", "hash")  # kept in sync with embeddings.PROVIDERS
+
+
+@dataclass(frozen=True)
+class EmbeddingConfig:
+    provider: str = "voyage"
+    model: str = "voyage-4-lite"
+    dimensions: int = 1024  # voyage-4 models support 256, 512, 1024, 2048
+    batch_size: int = 128  # texts per API request
+
+    def __post_init__(self) -> None:
+        if self.provider not in EMBEDDING_PROVIDERS:
+            raise ValueError(f"unknown provider '{self.provider}' (supported: {', '.join(EMBEDDING_PROVIDERS)})")
+        if self.dimensions < 1 or self.batch_size < 1:
+            raise ValueError("dimensions and batch_size must be positive")
+
+
+@dataclass(frozen=True)
+class RetrievalConfig:
+    top_k: int = 8  # results returned
+    candidates: int = 50  # taken from each retriever (vector, keyword) before fusing
+    max_per_document: int = 2  # stop one long video from filling every slot
+
+    def __post_init__(self) -> None:
+        if min(self.top_k, self.candidates, self.max_per_document) < 1:
+            raise ValueError("retrieval settings must be positive")
+
+
 @dataclass(frozen=True)
 class Config:
     name: str
@@ -48,6 +76,8 @@ class Config:
     ingest: IngestConfig
     path: Path
     chunking: ChunkConfig = field(default_factory=ChunkConfig)
+    embedding: EmbeddingConfig = field(default_factory=EmbeddingConfig)
+    retrieval: RetrievalConfig = field(default_factory=RetrievalConfig)
 
 
 def _slugify(text: str) -> str:
@@ -104,14 +134,23 @@ def load_config(path: str | Path) -> Config:
     except (TypeError, ValueError) as exc:
         raise ConfigError(f"{path}: invalid 'ingest' settings: {exc}") from exc
 
-    raw_chunking = raw.get("chunking") or {}
-    unknown = set(raw_chunking) - {"target_words", "overlap_words", "span_words"}
-    if unknown:
-        raise ConfigError(f"{path}: unknown 'chunking' option(s): {', '.join(sorted(unknown))}")
-    try:
-        chunking = ChunkConfig(**{k: int(v) for k, v in raw_chunking.items()})
-    except (TypeError, ValueError) as exc:
-        raise ConfigError(f"{path}: invalid 'chunking' settings: {exc}") from exc
+    def section(key: str, cls, convert: dict):
+        values = raw.get(key) or {}
+        if not isinstance(values, dict):
+            raise ConfigError(f"{path}: '{key}' must be a mapping")
+        unknown = set(values) - set(convert)
+        if unknown:
+            raise ConfigError(f"{path}: unknown '{key}' option(s): {', '.join(sorted(unknown))}")
+        try:
+            return cls(**{k: convert[k](v) for k, v in values.items()})
+        except (TypeError, ValueError) as exc:
+            raise ConfigError(f"{path}: invalid '{key}' settings: {exc}") from exc
+
+    chunking = section("chunking", ChunkConfig, {"target_words": int, "overlap_words": int, "span_words": int})
+    embedding = section("embedding", EmbeddingConfig,
+                        {"provider": str, "model": str, "dimensions": int, "batch_size": int})
+    retrieval = section("retrieval", RetrievalConfig,
+                        {"top_k": int, "candidates": int, "max_per_document": int})
 
     return Config(
         name=name,
@@ -121,4 +160,6 @@ def load_config(path: str | Path) -> Config:
         ingest=ingest,
         path=path,
         chunking=chunking,
+        embedding=embedding,
+        retrieval=retrieval,
     )
