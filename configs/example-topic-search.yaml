@@ -1,0 +1,26 @@
+# A topic across many creators: search YouTube, filter on metadata, download only the top results.
+name: SWE resume advice (many creators)
+topic: >
+  How to write a software-engineering resume and get interviews, from recruiters,
+  hiring managers and engineers on YouTube.
+
+sources:
+  - type: youtube_search
+    query:                       # one search string or a list; results are merged and de-duplicated
+      - software engineer resume tips
+      - software engineer resume review recruiter
+    max_results: 40              # hard cap on transcripts to download (at most 500)
+    min_duration_minutes: 5      # default 3, which skips Shorts
+    # max_duration_minutes: 90
+    min_views: 10000
+    # channels: ["@HeadlessHeadhunter"]      # only these creators
+    exclude_channels: []                     # never these creators
+    languages: [en]
+
+  # Mix in a whole channel too; a video found by both is downloaded once.
+  # - type: youtube
+  #   url: https://www.youtube.com/@HeadlessHeadhunter/videos
+
+ingest:
+  delay_seconds: 10
+  max_retries: 2

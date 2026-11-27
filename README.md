@@ -1,2 +1,60 @@
 # distill-rag
 Distills all the information from a source/the internet to your own personal knowledge base where you can have access to knowledge that will otherwise take hours to consume on your computer that you can query anytime
+
+**Status:** milestones 1–2 of 6 are done (config + ingestion, chunking). Indexing, grounded Q&A, resume review and evaluation come next.
+
+## Setup
+
+Requires Python 3.11–3.13 (PyTorch, used for embeddings later, doesn't support 3.14+ yet).
+
+```bash
+python3.13 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+pytest
+```
+
+## Usage
+
+A knowledge base is one YAML file in `configs/`:
+- `configs/headless-headhunter.yaml`: every video from one channel.
+- `configs/example-topic-search.yaml`: a topic across many creators (YouTube search, filtered and capped).
+
+```bash
+distill ingest -c configs/headless-headhunter.yaml --dry-run    # show what would be downloaded
+distill ingest -c configs/headless-headhunter.yaml --limit 20   # fetch up to 20 new items
+distill ingest -c configs/headless-headhunter.yaml               # fetch everything left
+distill ingest -c configs/headless-headhunter.yaml --retry-failed
+distill chunk  -c configs/headless-headhunter.yaml --sample 2   # build chunks, print 2 examples
+distill status -c configs/headless-headhunter.yaml
+```
+
+Ingestion is resumable: rerun the same command and it fetches only what isn't on disk yet. Downloaded content goes to `data/` (git-ignored, because it belongs to the creator).
+
+## Design
+
+```
+config (YAML) ──► source adapter ──► Document / Segment ──► chunker ──► Chunk / span
+                  youtube             (shared format)        words,      (citable unit)
+                  youtube_search      documents/*.json       not seconds  chunks.jsonl
+```
+
+- **Shared format (`models.py`).** Every adapter produces `Document`s made of `Segment`s. In memory, a segment carries its text, a ready-made deep `link`, a human `label` ("5:12") and a sortable `position`, so later stages never branch on source type.
+- **Compact storage.** On disk, a document stores a `link_template` and `label_style` once, and each segment is just `[position, text]`; links are rebuilt on load. Segments whose links don't fit the template are stored in full. This cut storage by 70% (about 18 MB for 585 videos).
+- **Search adapter (`youtube_search`).** For a topic across many creators: search YouTube, filter on metadata from the listing (duration, views, channel allow/deny lists), cap with `max_results`, and only then download transcripts. Both YouTube adapters produce the same document IDs, so a video found twice is downloaded once.
+- **Chunking (`chunking.py`).** Segments are grouped into ~200-word chunks (with a 40-word overlap) that prefer to end at a sentence. Each chunk is split into ~30-word *spans* with their own links, so a citation can point at the exact ~10-second moment.
+- **Adapters (`sources/`).** Each adapter has two jobs: `list_items` (cheap, one request) and `fetch` (slow, one request per item). Keeping them apart is what makes resuming trivial: list everything, subtract what's on disk, fetch the rest.
+- **Error classes (`sources/base.py`).** `PermanentError` (no captions, members-only): recorded and skipped next time. `TransientError` (network): retried with backoff. `BlockedError` (rate limited): stops the whole run immediately.
+- **Storage (`store.py`).** One JSON file per document, written to a temp file and then renamed, so a crash or Ctrl-C never leaves a half-written file.
+
+## Adding a source
+
+Write a `SourceAdapter` subclass in `src/distill_rag/sources/`, register it in `sources/__init__.py`, and use its `type` in a config. Nothing after ingestion needs to change.
+
+## Notes from building it
+
+- The channel has 598 long videos; 13 are members-only. yt-dlp's listing marks them (`availability: subscriber_only`), so they're skipped before any transcript request.
+- Captions are auto-generated, with errors like "résés" for "resumes".
+- YouTube blocked transcript requests after about 24 fetches in a few minutes at a 1.5 s delay. The default delay is now 10 s; the full channel takes a few slow runs.
+- At scale the limit is requests, not disk: 25,000 videos is a few GB of text but far too many transcript requests for one IP. Hence search, filter, cap, then download.
+- YouTube's search listing reports no upload dates, so the search adapter has no date filter (looking dates up would cost a request per video).
