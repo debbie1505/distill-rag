@@ -9,11 +9,13 @@ from pathlib import Path
 
 import dataclasses
 
+from .boilerplate import strip_boilerplate
 from .chunking import chunk_document, read_chunks, write_chunks
 from .config import ConfigError, load_config
 from .embeddings import EmbeddingError, make_embedder
 from .index import Index, IndexNotReady, build_index
-from .search import MODES, Retriever
+from .proxy import ProxyError
+from .search import MODES, Retriever, best_span
 from .ingest import ingest
 from .store import DocumentStore
 
@@ -59,16 +61,29 @@ def cmd_status(args) -> int:
     return 0
 
 
+def _clean_documents(config, store, show: int = 0):
+    """Load all documents and remove repeated boilerplate (intros, ad reads, outros)."""
+    docs = list(store)
+    cleaned, report = strip_boilerplate(docs, config.boilerplate, max_examples=show)
+    if report.removed_words:
+        print(f"Boilerplate: removed {report.removed_words:,} repeated words "
+              f"({report.removed_fraction:.0%} of {report.total_words:,}) from {report.affected_documents} documents; "
+              f"the first copy of each repeated stretch is kept.")
+        for title, label, text in report.examples:
+            print(f"  - {title[:50]} [{label}]: {text[:160]} ...")
+    return docs, cleaned
+
+
 def cmd_chunk(args) -> int:
     config = load_config(args.config)
     store = _store_for(config, args.data_dir)
-    docs = list(store)
+    docs, cleaned = _clean_documents(config, store, show=args.show_boilerplate)
     if not docs:
         print("No documents yet. Run `distill ingest` first.")
         return 1
 
     def all_chunks():
-        for doc in docs:
+        for doc in cleaned:
             yield from chunk_document(doc, config.chunking)
 
     count = write_chunks(store.root, all_chunks(), config.chunking)
@@ -103,14 +118,14 @@ def _embedder_for(config, override: str | None):
 def cmd_index(args) -> int:
     config = load_config(args.config)
     store = _store_for(config, args.data_dir)
-    docs = list(store)
+    embedder = _embedder_for(config, args.embedder)
+    docs, cleaned = _clean_documents(config, store)
     if not docs:
         print("No documents yet. Run `distill ingest` first.")
         return 1
-    embedder = _embedder_for(config, args.embedder)
 
     # Re-chunk first, so the index always matches the current documents and settings.
-    chunks = [c for doc in docs for c in chunk_document(doc, config.chunking)]
+    chunks = [c for doc in cleaned for c in chunk_document(doc, config.chunking)]
     write_chunks(store.root, chunks, config.chunking)
     report = build_index(store.root, chunks, embedder)
 
@@ -134,10 +149,12 @@ def cmd_search(args) -> int:
         return 0
     for n, hit in enumerate(hits, start=1):
         c = hit.chunk
-        preview = " ".join(c.text.split()[: args.words])
-        print(f"{n}. {c.title}  [{c.label}]  ({hit.found_by})")
-        print(f"   {c.link}")
-        print(f"   {preview}{' ...' if c.word_count > args.words else ''}\n")
+        i = best_span(c, args.query)
+        span = c.spans[i]
+        words = " ".join(" ".join(s.text for s in c.spans[i:]).split()[: args.words])
+        print(f"{n}. {c.title}  [{span.label}]  ({hit.found_by})")
+        print(f"   {span.link}")
+        print(f"   {'... ' if i else ''}{words} ...\n")
     return 0
 
 
@@ -160,6 +177,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_common(p)
     p.add_argument("--sample", type=int, default=0, help="print N random chunks with their links")
     p.add_argument("--seed", type=int, default=0, help="random seed for --sample")
+    p.add_argument("--show-boilerplate", type=int, default=0, metavar="N", help="print N examples of removed boilerplate")
     p.set_defaults(func=cmd_chunk)
 
     p = sub.add_parser("index", help="chunk the documents and build the search index (embeds new chunks only)")
@@ -189,7 +207,7 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"Config error: {exc}", file=sys.stderr)
         return 1
-    except (EmbeddingError, IndexNotReady) as exc:
+    except (EmbeddingError, IndexNotReady, ProxyError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 

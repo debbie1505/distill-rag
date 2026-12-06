@@ -15,6 +15,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Iterable, Protocol
 
+import requests
 import yt_dlp
 from youtube_transcript_api import (
     AgeRestricted,
@@ -56,6 +57,25 @@ _UNAVAILABLE = {
 }
 
 _FLAT_OPTS = {"extract_flat": "in_playlist", "quiet": True, "no_warnings": True, "skip_download": True}
+
+
+# (connect, read) seconds. The transcript library sets no timeout, so a proxy
+# connection that goes silent would otherwise hang the whole run forever
+# (this happened: 52 minutes stuck on one request).
+REQUEST_TIMEOUT = (15, 60)
+
+
+class TimeoutSession(requests.Session):
+    """A requests Session that applies a default timeout to every request."""
+
+    def __init__(self, timeout=REQUEST_TIMEOUT) -> None:
+        super().__init__()
+        self.timeout = timeout
+
+    def request(self, *args, **kwargs):
+        if kwargs.get("timeout") is None:
+            kwargs["timeout"] = self.timeout
+        return super().request(*args, **kwargs)
 
 
 class Snippet(Protocol):
@@ -177,8 +197,11 @@ class YouTubeAdapter(SourceAdapter):
 
     type = TYPE
 
-    def __init__(self) -> None:
-        self._api = YouTubeTranscriptApi()  # reuses one HTTP session across fetches
+    def __init__(self, proxy=None) -> None:
+        super().__init__(proxy)
+        # One client reuses its HTTP session across fetches. With a proxy, only these
+        # transcript requests go through it; listing stays on the normal connection.
+        self._api = YouTubeTranscriptApi(proxy_config=proxy, http_client=TimeoutSession())
 
     @staticmethod
     def validate_options(options: dict[str, Any]) -> None:

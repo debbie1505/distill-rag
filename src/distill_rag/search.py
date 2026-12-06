@@ -49,6 +49,26 @@ class Hit:
         return ", ".join(f"{name} #{rank}" for name, rank in sorted(self.ranks.items()))
 
 
+def best_span(chunk: Chunk, query: str) -> int:
+    """Index of the span that best matches the query, for previews and deep links.
+
+    Chunks are ~90 s long, so the relevant moment is often not at the start (a
+    chunk can open with an ad read and get to the answer 30 s later). This picks
+    the span that best covers the query's terms, where a term found in fewer of
+    the chunk's spans counts for more ("GPA" beats "resume"). Ties go to the
+    earlier span. With no overlap at all (a pure meaning match), it falls back
+    to the first span.
+    """
+    terms = set(tokenize(query))
+    if not terms:
+        return 0
+    span_terms = [set(tokenize(span.text)) for span in chunk.spans]
+    spread = {t: sum(t in st for st in span_terms) for t in terms}
+    scores = [sum(1 / spread[t] for t in terms & st) for st in span_terms]
+    best = max(range(len(scores)), key=lambda i: (scores[i], -i))
+    return best if scores[best] > 0 else 0
+
+
 def reciprocal_rank_fusion(rankings: dict[str, list[int]], k: int = RRF_K) -> list[tuple[int, float, dict]]:
     """Fuse ranked lists of row indexes. Returns (row, score, ranks) best first."""
     scores: dict[int, float] = {}

@@ -24,6 +24,14 @@ class SourceConfig:
 class IngestConfig:
     delay_seconds: float = 1.5
     max_retries: int = 2
+    proxy: str = "none"  # none | webshare | url (credentials come from env vars, see proxy.py)
+    proxy_locations: tuple[str, ...] = ()  # webshare only: country codes for exit IPs, e.g. ("us",)
+
+    def __post_init__(self) -> None:
+        if self.proxy not in ("none", "webshare", "url"):
+            raise ValueError(f"proxy must be none, webshare or url, not {self.proxy!r}")
+        if self.delay_seconds < 0 or self.max_retries < 0:
+            raise ValueError("delay_seconds and max_retries can't be negative")
 
 
 @dataclass(frozen=True)
@@ -37,6 +45,21 @@ class ChunkConfig:
             raise ValueError("chunking sizes must be positive")
         if self.overlap_words >= self.target_words:
             raise ValueError("overlap_words must be smaller than target_words")
+
+
+@dataclass(frozen=True)
+class BoilerplateConfig:
+    enabled: bool = True
+    shingle_words: int = 8  # phrase length used to spot repeated text
+    min_doc_fraction: float = 0.2  # "common" = appears in at least 20% of documents...
+    min_docs: int = 3  # ...and in at least 3 of them
+    min_run_words: int = 25  # only remove repeated stretches this long (~10 s of speech)
+
+    def __post_init__(self) -> None:
+        if self.shingle_words < 3 or self.min_docs < 2 or self.min_run_words < self.shingle_words:
+            raise ValueError("need shingle_words >= 3, min_docs >= 2, min_run_words >= shingle_words")
+        if not 0 < self.min_doc_fraction <= 1:
+            raise ValueError("min_doc_fraction must be between 0 and 1")
 
 
 EMBEDDING_PROVIDERS = ("voyage", "hash")  # kept in sync with embeddings.PROVIDERS
@@ -76,8 +99,33 @@ class Config:
     ingest: IngestConfig
     path: Path
     chunking: ChunkConfig = field(default_factory=ChunkConfig)
+    boilerplate: BoilerplateConfig = field(default_factory=BoilerplateConfig)
     embedding: EmbeddingConfig = field(default_factory=EmbeddingConfig)
     retrieval: RetrievalConfig = field(default_factory=RetrievalConfig)
+
+
+class _StrictLoader(yaml.SafeLoader):
+    """A safe YAML loader that rejects duplicate keys.
+
+    Plain YAML silently keeps the last value of a repeated key, so a config with
+    `proxy: webshare` and, further down, `proxy: none` quietly runs with no proxy.
+    """
+
+
+def _construct_mapping(loader, node, deep=False):
+    seen = {}
+    for key_node, _ in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        if key in seen:
+            raise ConfigError(
+                f"duplicate key '{key}' (lines {seen[key] + 1} and {key_node.start_mark.line + 1}); "
+                "YAML would silently use the last one, so keep only the one you mean"
+            )
+        seen[key] = key_node.start_mark.line
+    return loader.construct_mapping(node, deep=deep)
+
+
+_StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping)
 
 
 def _slugify(text: str) -> str:
@@ -89,7 +137,9 @@ def load_config(path: str | Path) -> Config:
     if not path.is_file():
         raise ConfigError(f"config file not found: {path}")
     try:
-        raw = yaml.safe_load(path.read_text())
+        raw = yaml.load(path.read_text(), Loader=_StrictLoader)
+    except ConfigError as exc:
+        raise ConfigError(f"{path}: {exc}") from exc
     except yaml.YAMLError as exc:
         raise ConfigError(f"{path}: invalid YAML: {exc}") from exc
     if not isinstance(raw, dict):
@@ -126,10 +176,23 @@ def load_config(path: str | Path) -> Config:
         sources.append(SourceConfig(type=src_type, options=options))
 
     raw_ingest = raw.get("ingest") or {}
+    if not isinstance(raw_ingest, dict):
+        raise ConfigError(f"{path}: 'ingest' must be a mapping")
+    if {k for k in raw_ingest if "user" in k or "pass" in k or k.endswith("_url")}:
+        raise ConfigError(f"{path}: don't put proxy credentials in the config (it's committed to git); "
+                          "use environment variables, see the comments in the example config")
+    unknown = set(raw_ingest) - {"delay_seconds", "max_retries", "proxy", "proxy_locations"}
+    if unknown:
+        raise ConfigError(f"{path}: unknown 'ingest' option(s): {', '.join(sorted(unknown))}")
     try:
+        locations = raw_ingest.get("proxy_locations") or []
+        if not (isinstance(locations, list) and all(isinstance(x, str) for x in locations)):
+            raise ValueError("proxy_locations must be a list of country codes, e.g. [us]")
         ingest = IngestConfig(
             delay_seconds=float(raw_ingest.get("delay_seconds", IngestConfig.delay_seconds)),
             max_retries=int(raw_ingest.get("max_retries", IngestConfig.max_retries)),
+            proxy=str(raw_ingest.get("proxy") or "none"),
+            proxy_locations=tuple(x.lower() for x in locations),
         )
     except (TypeError, ValueError) as exc:
         raise ConfigError(f"{path}: invalid 'ingest' settings: {exc}") from exc
@@ -147,6 +210,14 @@ def load_config(path: str | Path) -> Config:
             raise ConfigError(f"{path}: invalid '{key}' settings: {exc}") from exc
 
     chunking = section("chunking", ChunkConfig, {"target_words": int, "overlap_words": int, "span_words": int})
+    def as_bool(v):
+        if isinstance(v, bool):
+            return v
+        raise ValueError(f"expected true or false, got {v!r}")
+
+    boilerplate = section("boilerplate", BoilerplateConfig,
+                          {"enabled": as_bool, "shingle_words": int, "min_doc_fraction": float,
+                           "min_docs": int, "min_run_words": int})
     embedding = section("embedding", EmbeddingConfig,
                         {"provider": str, "model": str, "dimensions": int, "batch_size": int})
     retrieval = section("retrieval", RetrievalConfig,
@@ -160,6 +231,7 @@ def load_config(path: str | Path) -> Config:
         ingest=ingest,
         path=path,
         chunking=chunking,
+        boilerplate=boilerplate,
         embedding=embedding,
         retrieval=retrieval,
     )

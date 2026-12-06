@@ -34,6 +34,21 @@ distill status -c configs/headless-headhunter.yaml
 
 Ingestion is resumable: rerun the same command and it fetches only what isn't on disk yet. Downloaded content goes to `data/` (git-ignored, because it belongs to the creator).
 
+### When YouTube blocks you: use a proxy
+
+After a few dozen transcript downloads, YouTube blocks your IP for hours ("429 Too Many Requests"). A rotating residential proxy sends each transcript request from a different home IP.
+
+1. Create a [Webshare](https://www.webshare.io) account and buy a **Residential** plan (not "Proxy Server" or "Static Residential"). Plans are billed by bandwidth; expect very roughly 1 MB per video, so check your usage after the first 20.
+2. Add your proxy username and password (Webshare dashboard → Proxy → Settings) to `~/.zshrc`. Never put them in a config file; configs are committed to git, and the config loader refuses credential keys.
+   ```bash
+   echo 'export WEBSHARE_PROXY_USERNAME="..."' >> ~/.zshrc
+   echo 'export WEBSHARE_PROXY_PASSWORD="..."' >> ~/.zshrc
+   source ~/.zshrc
+   ```
+3. In the config, under `ingest:`, set `proxy: webshare`. Optionally set `proxy_locations: [us]`, and lower `delay_seconds` to about 2.
+
+Any other proxy works too: `proxy: url` with `DISTILL_PROXY_URL=http://user:pass@host:port`. Only transcript requests use the proxy; listing a channel or a search stays on your own connection.
+
 ## Design
 
 ```
@@ -54,6 +69,8 @@ query ──► vector search (meaning) ─┐
 - **Hybrid search (`search.py`).** Vector search finds paraphrases, and BM25 finds exact terms (GPA, C++, CI/CD). They're fused by rank (RRF), which needs no score tuning, then capped at 2 results per video for diversity. `--mode` lets you compare them.
 - **Adapters (`sources/`).** Each adapter has two jobs: `list_items` (cheap, one request) and `fetch` (slow, one request per item). Keeping them apart is what makes resuming trivial: list everything, subtract what's on disk, fetch the rest.
 - **Error classes (`sources/base.py`).** `PermanentError` (no captions, members-only): recorded and skipped next time. `TransientError` (network): retried with backoff. `BlockedError` (rate limited): stops the whole run immediately.
+- **Boilerplate (`boilerplate.py`).** Text that repeats almost word for word in many videos (intros, ad reads, outros, a re-told explainer) is found with 8-word shingles. A repeated stretch counts only if it's at least 25 words long, so short catchphrases are kept. The first copy is kept and the repeats are dropped: for this channel that's ~1,000 scripted words per video, 23% of the text.
+- **Proxy (`proxy.py`).** Optional Webshare or generic proxy for transcript requests only; credentials come from environment variables.
 - **Storage (`store.py`).** One JSON file per document, written to a temp file and then renamed, so a crash or Ctrl-C never leaves a half-written file.
 
 ## Adding a source
