@@ -9,7 +9,9 @@ from pathlib import Path
 
 import dataclasses
 
-from .ask import AnswerError, ask, make_client, rewrite_queries
+from .ask import Answer, AnswerError, ask, make_client, rewrite_queries
+from .resume import ResumeError, load_resume
+from .review import gather_evidence, plan_topics, review, uncited_points
 from .boilerplate import strip_boilerplate
 from .chunking import chunk_document, read_chunks, write_chunks
 from .config import ConfigError, load_config
@@ -173,25 +175,36 @@ def cmd_ask(args) -> int:
     hits = retriever.search(queries, k=k)
     print(f"{len(hits)} clips found in {config.name}, asking {config.answer.model}...\n", file=sys.stderr)
     answer = ask(config, args.question, [h.chunk for h in hits], client=client)
-    answer.input_tokens += rw_in
-    answer.output_tokens += rw_out
 
-    print(answer.text)
-    if answer.sources:
-        print("\nSources:")
-        for s in answer.sources:
-            print(f"  [{s.number}] {s.title}  [{s.label}]")
-            print(f"      {s.link}")
-            if args.quotes:
-                print(f'      "{s.quote}"')
-    elif hits:
+    _print_answer(answer, args.quotes)
+    if not answer.sources and hits:
         print("\n(No citations: this answer isn't backed by any clip, so treat it as \"not covered\".)")
-
     if args.show_clips:
         print("\nClips sent to the model:")
         for n, h in enumerate(hits, start=1):
             print(f"  {n}. {h.chunk.title}  [{h.chunk.label}]  {h.chunk.link}")
+    _print_cost(answer, rw_in, rw_out)
+    return 0
 
+
+def _print_answer(answer: Answer, quotes: bool, out=None) -> None:
+    lines = [answer.text]
+    if answer.sources:
+        lines.append("\nSources:")
+        for s in answer.sources:
+            lines.append(f"  [{s.number}] {s.title}  [{s.label}]")
+            lines.append(f"      {s.link}")
+            if quotes:
+                lines.append(f'      "{s.quote}"')
+    text = "\n".join(lines)
+    print(text)
+    if out:
+        Path(out).write_text(text + "\n", encoding="utf-8")
+
+
+def _print_cost(answer: Answer, extra_in: int = 0, extra_out: int = 0) -> None:
+    answer.input_tokens += extra_in
+    answer.output_tokens += extra_out
     details = [f"{answer.input_tokens:,} in / {answer.output_tokens:,} out tokens"]
     if answer.cost is not None:
         details.append(f"~${answer.cost:.3f}")
@@ -200,6 +213,34 @@ def cmd_ask(args) -> int:
     if answer.model:
         sys.stdout.flush()  # keep the cost line after the answer when both go to one terminal
         print(f"\n({', '.join(details)})", file=sys.stderr)
+
+
+def cmd_review(args) -> int:
+    config = load_config(args.config)
+    store = _store_for(config, args.data_dir)
+    resume, notes = load_resume(args.resume)
+    retriever = Retriever(Index.load(store.root), _embedder_for(config, None), config.retrieval)
+    client = make_client()
+
+    print(f"Planning the review of {args.resume} ({len(resume.split())} words)...", file=sys.stderr)
+    topics, plan_in, plan_out = plan_topics(config, resume, notes, client)
+    for t in topics:
+        print(f"  - {t.topic}: " + "; ".join(f'"{q}"' for q in t.queries), file=sys.stderr)
+    chunks = gather_evidence(retriever, topics, config.review.clips_per_topic, config.review.max_clips)
+    videos = len({c.doc_id for c in chunks})
+    print(f"{len(chunks)} clips from {videos} videos; reviewing with {config.answer.model} "
+          f"(effort {config.review.effort}, takes a minute or two)...\n", file=sys.stderr)
+
+    answer = review(config, resume, notes, chunks, client=client)
+    _print_answer(answer, args.quotes, out=args.out)
+    missing = uncited_points(answer.text)
+    if missing:
+        print(f"\n({len(missing)} feedback point(s) have no citation, so they aren't backed by a clip:)")
+        for line in missing:
+            print(f"   {line.strip()[:110]}")
+    if args.out:
+        print(f"\nSaved to {args.out}", file=sys.stderr)
+    _print_cost(answer, plan_in, plan_out)
     return 0
 
 
@@ -248,6 +289,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-rewrite", action="store_true", help="search with the question as typed, no extra phrasings")
     p.set_defaults(func=cmd_ask)
 
+    p = sub.add_parser("review", help="review a resume against the knowledge base, citing a clip for every point")
+    add_common(p)
+    p.add_argument("resume", help="resume file: .tex, .md or .txt (phone and email are redacted before sending)")
+    p.add_argument("--quotes", action="store_true", help="show the transcript text behind each citation")
+    p.add_argument("--out", help="also save the review to this file")
+    p.set_defaults(func=cmd_review)
+
     p = sub.add_parser("status", help="show what is stored for a knowledge base")
     add_common(p)
     p.set_defaults(func=cmd_status)
@@ -261,7 +309,7 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"Config error: {exc}", file=sys.stderr)
         return 1
-    except (AnswerError, EmbeddingError, IndexNotReady, ProxyError) as exc:
+    except (AnswerError, EmbeddingError, IndexNotReady, ProxyError, ResumeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 

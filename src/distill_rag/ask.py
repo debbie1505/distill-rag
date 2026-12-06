@@ -129,7 +129,6 @@ def render(message, chunks: list[Chunk]) -> Answer:
     for block in message.content:
         if block.type != "text":
             continue  # thinking and fallback blocks aren't part of the answer
-        parts.append(block.text)
         marks = []
         for cite in getattr(block, "citations", None) or []:
             if getattr(cite, "type", "") != "search_result_location":
@@ -142,8 +141,10 @@ def render(message, chunks: list[Chunk]) -> Answer:
                 sources.append(Source(numbers[key], chunk.title, span.label, span.link, cite.cited_text.strip()))
             if numbers[key] not in marks:
                 marks.append(numbers[key])
-        if marks:
-            parts.append("".join(f"[{n}]" for n in marks))
+        # Put the markers right after the cited words, before any trailing line break.
+        body = block.text.rstrip()
+        trailing = block.text[len(body):]
+        parts.append(body + "".join(f"[{n}]" for n in marks) + trailing if marks else block.text)
 
     usage = message.usage
     fallback = None

@@ -49,3 +49,9 @@ answer:                     # `distill ask`: needs ANTHROPIC_API_KEY
   effort: medium            # low | medium | high | xhigh | max (more thinking = slower, costlier)
   top_k: 10                 # clips sent to the model per question
   rewrites: 3               # extra search phrasings the model writes first (0 = off)
+
+review:                     # `distill review <resume>`: ~35 cents per review
+  effort: high
+  topics: 12                # what to look up, planned from the resume
+  clips_per_topic: 4
+  max_clips: 40
