@@ -111,6 +111,21 @@ class AnswerConfig:
 
 
 @dataclass(frozen=True)
+class ReviewConfig:
+    effort: str = "high"  # a review is one careful pass over many clips: worth more thinking
+    topics: int = 12  # review topics planned from the resume
+    clips_per_topic: int = 4
+    max_clips: int = 40  # evidence sent with the resume (~40 x 270 tokens)
+    max_tokens: int = 32000
+
+    def __post_init__(self) -> None:
+        if self.effort not in EFFORTS:
+            raise ValueError(f"effort must be one of {', '.join(EFFORTS)}")
+        if min(self.topics, self.clips_per_topic, self.max_clips, self.max_tokens) < 1:
+            raise ValueError("review settings must be positive")
+
+
+@dataclass(frozen=True)
 class Config:
     name: str
     slug: str  # folder name under the data dir
@@ -123,6 +138,7 @@ class Config:
     embedding: EmbeddingConfig = field(default_factory=EmbeddingConfig)
     retrieval: RetrievalConfig = field(default_factory=RetrievalConfig)
     answer: AnswerConfig = field(default_factory=AnswerConfig)
+    review: ReviewConfig = field(default_factory=ReviewConfig)
 
 
 class _StrictLoader(yaml.SafeLoader):
@@ -245,6 +261,8 @@ def load_config(path: str | Path) -> Config:
                         {"top_k": int, "candidates": int, "max_per_document": int})
     answer = section("answer", AnswerConfig,
                      {"model": str, "effort": str, "top_k": int, "max_tokens": int, "rewrites": int})
+    review = section("review", ReviewConfig,
+                     {"effort": str, "topics": int, "clips_per_topic": int, "max_clips": int, "max_tokens": int})
 
     return Config(
         name=name,
@@ -258,4 +276,5 @@ def load_config(path: str | Path) -> Config:
         embedding=embedding,
         retrieval=retrieval,
         answer=answer,
+        review=review,
     )

@@ -1,7 +1,7 @@
 # distill-rag
 Distills all the information from a source/the internet to your own personal knowledge base where you can have access to knowledge that will otherwise take hours to consume on your computer that you can query anytime
 
-**Status:** milestones 1–4 of 6 are done (ingestion, chunking, hybrid search, grounded Q&A). Resume review and evaluation come next.
+**Status:** milestones 1–5 of 6 are done (ingestion, chunking, hybrid search, grounded Q&A, resume review). Evaluation comes next.
 
 ## Setup
 
@@ -33,6 +33,7 @@ distill search -c configs/headless-headhunter.yaml "should I list my GPA"
 distill search -c configs/headless-headhunter.yaml "CI/CD" --mode keyword   # compare: vector | keyword | hybrid
 distill ask    -c configs/headless-headhunter.yaml "should I list my GPA?"            # answer with timestamp citations
 distill ask    -c configs/headless-headhunter.yaml "..." --quotes --show-clips         # see the evidence behind it
+distill review -c configs/headless-headhunter.yaml resume.tex --out review.txt   # every point cites a clip (~35 cents)
 distill status -c configs/headless-headhunter.yaml
 ```
 
@@ -75,6 +76,7 @@ answer with [n] citations ◄── Claude (answers only from the clips) ◄─�
 - **Hybrid search (`search.py`).** Vector search finds paraphrases, and BM25 finds exact terms (GPA, C++, CI/CD). They're fused by rank (RRF), which needs no score tuning, then capped at 2 results per video for diversity. `--mode` lets you compare them.
 - **Grounded answers (`ask.py`).** Each retrieved chunk is sent as a `search_result` content block with citations on, and each of its ~30-word spans is one text block inside it. A citation names the block it came from, so every cited sentence maps to a span and its timestamp link. The system prompt forbids outside knowledge and asks for a plain "not covered" when the clips don't answer; the code also flags any answer with no citations, whatever it says. The model and effort level are set in the config's `answer:` section, and server-side fallbacks are on in case the model declines.
 - **Query rewriting (`ask.py`).** People ask "how long should my resume be?", but he says "two pages, three pages, it doesn't matter". Search alone missed every one of those clips and the answer said "not covered". So before searching, Claude (at low effort, with structured output) writes 3 phrasings the way someone would say it out loud ("keep it to one page"). The original question and the phrasings each get a vector and a keyword ranking, and all of them are fused with RRF. This adds about a cent per question; `--no-rewrite` turns it off for comparison.
+- **Resume review (`review.py`, `resume.py`).** Three steps. Claude reads the resume and plans about 12 review topics with search phrasings (structured output, low effort). Each topic retrieves its best clips, about 40 in total from different videos. Then Claude reviews the resume with those clips as citable search results, at high effort; a point with no supporting clip is left out, and the code lists any feedback bullet that ended up uncited. LaTeX is converted with a small brace-aware parser, the layout facts plain text loses (font, size) are passed along, and phone numbers and emails are redacted before anything is sent.
 - **Adapters (`sources/`).** Each adapter has two jobs: `list_items` (cheap, one request) and `fetch` (slow, one request per item). Keeping them apart is what makes resuming trivial: list everything, subtract what's on disk, fetch the rest.
 - **Error classes (`sources/base.py`).** `PermanentError` (no captions, members-only): recorded and skipped next time. `TransientError` (network): retried with backoff. `BlockedError` (rate limited): stops the whole run immediately.
 - **Boilerplate (`boilerplate.py`).** Text that repeats almost word for word in many videos (intros, ad reads, outros, a re-told explainer) is found with 8-word shingles. A repeated stretch counts only if it's at least 25 words long, so short catchphrases are kept. The first copy is kept and the repeats are dropped: for this channel that's ~1,000 scripted words per video, 23% of the text.
