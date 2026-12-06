@@ -125,7 +125,8 @@ class FakeAdapter(SourceAdapter):
     """Items behave by key: 'dead' fails forever, 'flaky' fails once, 'block' blocks."""
     type = "fake"
 
-    def __init__(self):
+    def __init__(self, proxy=None):
+        super().__init__(proxy)
         self.calls = []
 
     def list_items(self, source):
@@ -145,7 +146,7 @@ class FakeAdapter(SourceAdapter):
 @pytest.fixture
 def fake(monkeypatch):
     adapter = FakeAdapter()
-    monkeypatch.setitem(ingest_mod.ADAPTERS, "fake", lambda: adapter)
+    monkeypatch.setitem(ingest_mod.ADAPTERS, "fake", lambda proxy=None: adapter)
     return adapter
 
 
@@ -205,3 +206,38 @@ def test_ingest_ctrl_c_keeps_progress_and_leaves_no_partial_files(tmp_path, monk
     assert report.interrupted
     assert [d.key for d in store] == ["a"]
     assert not list(tmp_path.rglob("*.tmp"))
+
+
+def test_duplicate_config_keys_are_rejected(tmp_path):
+    path = tmp_path / "kb.yaml"
+    path.write_text("name: X\nsources:\n  - type: youtube\n    url: u\ningest:\n  proxy: webshare\n  delay_seconds: 2\n  proxy: none\n")
+    with pytest.raises(ConfigError, match=r"duplicate key 'proxy' \(lines 6 and 8\)"):
+        load_config(path)
+
+
+def test_transient_failures_are_retried_on_the_next_run(tmp_path, monkeypatch):
+    class AlwaysTimesOut(FakeAdapter):
+        def fetch(self, item, source):
+            self.calls.append(item.key)
+            raise TransientError("timeout")
+
+    adapter = AlwaysTimesOut()
+    monkeypatch.setitem(ingest_mod.ADAPTERS, "fake", lambda proxy=None: adapter)
+    store = DocumentStore(tmp_path)
+    run(config_with(["slow"]), store)
+    assert store.failures()["fake:slow"]["permanent"] is False
+    adapter.calls.clear()
+    run(config_with(["slow"]), store)  # no --retry-failed needed
+    assert adapter.calls == ["slow"] * 3  # retried again (1 try + 2 retries)
+
+
+def test_transcript_requests_always_have_a_timeout(monkeypatch):
+    from distill_rag.sources.youtube import TimeoutSession
+    import requests
+
+    seen = {}
+    monkeypatch.setattr(requests.Session, "request", lambda self, *a, **kw: seen.update(kw))
+    TimeoutSession().get("https://example.com")
+    assert seen["timeout"] == (15, 60)
+    TimeoutSession().get("https://example.com", timeout=5)
+    assert seen["timeout"] == 5

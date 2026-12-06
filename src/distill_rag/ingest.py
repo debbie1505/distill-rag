@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from .config import Config
+from .proxy import describe as describe_proxy, make_proxy_config
 from .sources import ADAPTERS
 from .sources.base import BlockedError, PermanentError, SourceAdapter, TransientError
 from .store import DocumentStore
@@ -38,10 +39,13 @@ def ingest(
     report = IngestReport()
     adapters: dict[str, SourceAdapter] = {}
     failures = store.failures()
+    proxy = make_proxy_config(config.ingest)  # raises ProxyError if credentials are missing
+    if proxy is not None:
+        log(f"Transcript requests go through: {describe_proxy(config.ingest)}")
 
     try:
         for source in config.sources:
-            adapter = adapters.setdefault(source.type, ADAPTERS[source.type]())
+            adapter = adapters.get(source.type) or adapters.setdefault(source.type, ADAPTERS[source.type](proxy=proxy))
             log(f"Listing {adapter.describe(source)} ...")
             try:
                 listing = adapter.list_items(source)
@@ -57,7 +61,7 @@ def ingest(
             for item in items:
                 if store.has(item.id):
                     report.already_stored += 1
-                elif item.id in failures and not retry_failed:
+                elif item.id in failures and failures[item.id].get("permanent", True) and not retry_failed:
                     report.skipped_failed += 1
                 else:
                     todo.append(item)
@@ -83,9 +87,9 @@ def ingest(
                         if attempt < config.ingest.max_retries:
                             sleep(2 ** (attempt + 1))  # 2s, 4s, ...
                             continue
-                        _fail(store, report, item.id, item.title, str(exc), label, log)
+                        _fail(store, report, item.id, item.title, str(exc), label, log, permanent=False)
                     except PermanentError as exc:
-                        _fail(store, report, item.id, item.title, str(exc), label, log)
+                        _fail(store, report, item.id, item.title, str(exc), label, log, permanent=True)
                     else:
                         store.save(doc)
                         store.clear_failure(doc.id)
@@ -104,7 +108,7 @@ def ingest(
     return report
 
 
-def _fail(store, report, doc_id, title, reason, label, log) -> None:
-    store.record_failure(doc_id, title, reason)
+def _fail(store, report, doc_id, title, reason, label, log, permanent) -> None:
+    store.record_failure(doc_id, title, reason, permanent=permanent)
     report.failed.append((title, reason))
-    log(f"{label} ... FAILED ({reason})")
+    log(f"{label} ... FAILED ({reason}{'' if permanent else '; will retry next run'})")

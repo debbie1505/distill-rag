@@ -60,6 +60,10 @@ class BlockedError(SourceError):
 class SourceAdapter(ABC):
     type: str
 
+    def __init__(self, proxy: Any = None) -> None:
+        """`proxy` is a youtube_transcript_api ProxyConfig (or None); adapters that don't use one ignore it."""
+        self.proxy = proxy
+
     @staticmethod
     def validate_options(options: dict[str, Any]) -> None:
         """Raise ValueError for unknown or invalid adapter options."""

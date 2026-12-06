@@ -71,11 +71,14 @@ class DocumentStore:
             return {}
         return json.loads(self.failures_path.read_text(encoding="utf-8"))
 
-    def record_failure(self, doc_id: str, title: str, reason: str) -> None:
+    def record_failure(self, doc_id: str, title: str, reason: str, permanent: bool = True) -> None:
+        """Permanent failures (no captions, deleted) are skipped by later runs;
+        temporary ones (timeouts, network errors) are retried automatically."""
         failures = self.failures()
         failures[doc_id] = {
             "title": title,
             "reason": reason,
+            "permanent": permanent,
             "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         }
         atomic_write_json(self.failures_path, failures)
