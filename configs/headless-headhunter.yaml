@@ -43,3 +43,9 @@ retrieval:
   top_k: 8
   candidates: 50
   max_per_document: 2
+
+answer:                     # `distill ask`: needs ANTHROPIC_API_KEY
+  model: claude-opus-5-5
+  effort: medium            # low | medium | high | xhigh | max (more thinking = slower, costlier)
+  top_k: 10                 # clips sent to the model per question
+  rewrites: 3               # extra search phrasings the model writes first (0 = off)

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import dataclasses
 
+from .ask import AnswerError, ask, make_client, rewrite_queries
 from .boilerplate import strip_boilerplate
 from .chunking import chunk_document, read_chunks, write_chunks
 from .config import ConfigError, load_config
@@ -158,6 +159,50 @@ def cmd_search(args) -> int:
     return 0
 
 
+def cmd_ask(args) -> int:
+    config = load_config(args.config)
+    store = _store_for(config, args.data_dir)
+    retriever = Retriever(Index.load(store.root), _embedder_for(config, None), config.retrieval)
+    k = args.k or config.answer.top_k
+    if args.no_rewrite:
+        config = dataclasses.replace(config, answer=dataclasses.replace(config.answer, rewrites=0))
+    client = make_client()
+    queries, rw_in, rw_out = rewrite_queries(config, args.question, client)
+    if len(queries) > 1:
+        print("Searching for: " + "; ".join(f'"{q}"' for q in queries), file=sys.stderr)
+    hits = retriever.search(queries, k=k)
+    print(f"{len(hits)} clips found in {config.name}, asking {config.answer.model}...\n", file=sys.stderr)
+    answer = ask(config, args.question, [h.chunk for h in hits], client=client)
+    answer.input_tokens += rw_in
+    answer.output_tokens += rw_out
+
+    print(answer.text)
+    if answer.sources:
+        print("\nSources:")
+        for s in answer.sources:
+            print(f"  [{s.number}] {s.title}  [{s.label}]")
+            print(f"      {s.link}")
+            if args.quotes:
+                print(f'      "{s.quote}"')
+    elif hits:
+        print("\n(No citations: this answer isn't backed by any clip, so treat it as \"not covered\".)")
+
+    if args.show_clips:
+        print("\nClips sent to the model:")
+        for n, h in enumerate(hits, start=1):
+            print(f"  {n}. {h.chunk.title}  [{h.chunk.label}]  {h.chunk.link}")
+
+    details = [f"{answer.input_tokens:,} in / {answer.output_tokens:,} out tokens"]
+    if answer.cost is not None:
+        details.append(f"~${answer.cost:.3f}")
+    if answer.fallback_model:
+        details.append(f"answered by fallback model {answer.fallback_model}")
+    if answer.model:
+        sys.stdout.flush()  # keep the cost line after the answer when both go to one terminal
+        print(f"\n({', '.join(details)})", file=sys.stderr)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="distill", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -194,6 +239,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--embedder", choices=["voyage", "hash"], help="override the config's embedding provider")
     p.set_defaults(func=cmd_search)
 
+    p = sub.add_parser("ask", help="answer a question from the knowledge base, with timestamp citations")
+    add_common(p)
+    p.add_argument("question")
+    p.add_argument("-k", type=int, help="clips to send to the model (default: answer.top_k)")
+    p.add_argument("--quotes", action="store_true", help="show the transcript text behind each citation")
+    p.add_argument("--show-clips", action="store_true", help="list every clip that was sent to the model")
+    p.add_argument("--no-rewrite", action="store_true", help="search with the question as typed, no extra phrasings")
+    p.set_defaults(func=cmd_ask)
+
     p = sub.add_parser("status", help="show what is stored for a knowledge base")
     add_common(p)
     p.set_defaults(func=cmd_status)
@@ -207,7 +261,7 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"Config error: {exc}", file=sys.stderr)
         return 1
-    except (EmbeddingError, IndexNotReady, ProxyError) as exc:
+    except (AnswerError, EmbeddingError, IndexNotReady, ProxyError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 

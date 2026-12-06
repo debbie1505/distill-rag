@@ -112,3 +112,14 @@ def test_voyage_batches_respect_count_and_token_limits(monkeypatch):
     assert [len(b) for b in batches] == [3, 3, 1]
     embedder.TOKENS_PER_REQUEST = 30
     assert all(len(b) == 1 for b in embedder._batches(["word " * 15] * 3))
+
+
+def test_several_phrasings_find_what_one_misses(tmp_path):
+    docs = topic_docs()
+    chunks, embedder, _ = build(tmp_path, docs)
+    retriever = Retriever(Index.load(tmp_path), embedder, RetrievalConfig(top_k=2, candidates=10, max_per_document=1))
+    alone = retriever.search("how long should it be", k=2, mode="keyword")
+    assert not any(h.chunk.doc_id.endswith("Vlength") for h in alone)  # "long" never appears in the clip
+    both = retriever.search(["how long should it be", "one page"], k=2, mode="keyword")
+    assert both[0].chunk.doc_id.endswith("Vlength")
+    assert "keyword q2" in both[0].ranks
