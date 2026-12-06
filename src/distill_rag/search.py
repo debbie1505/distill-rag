@@ -107,16 +107,26 @@ class Retriever:
         top = np.argsort(-scores)[: self.cfg.candidates]
         return [int(i) for i in top if scores[i] > 0]  # zero = no query term at all
 
-    def search(self, query: str, k: int | None = None, mode: str = "hybrid") -> list[Hit]:
+    def search(self, query: str | list[str], k: int | None = None, mode: str = "hybrid") -> list[Hit]:
+        """Search with one query, or several phrasings of the same question.
+
+        With several, every phrasing gets its own vector and keyword ranking and
+        they're all fused together: a chunk found by many phrasings rises, and a
+        chunk only one phrasing finds (the right word, e.g. "pages" for a
+        question about length) still gets in.
+        """
         if mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}")
         if not self.index.chunks:
             return []
+        queries = [query] if isinstance(query, str) else list(dict.fromkeys(query))
         rankings = {}
-        if mode in ("hybrid", "vector"):
-            rankings["vector"] = self._vector_ranking(query)
-        if mode in ("hybrid", "keyword"):
-            rankings["keyword"] = self._keyword_ranking(query)
+        for n, q in enumerate(queries):
+            suffix = f" q{n + 1}" if len(queries) > 1 else ""
+            if mode in ("hybrid", "vector"):
+                rankings["vector" + suffix] = self._vector_ranking(q)
+            if mode in ("hybrid", "keyword"):
+                rankings["keyword" + suffix] = self._keyword_ranking(q)
 
         k = k or self.cfg.top_k
         hits: list[Hit] = []

@@ -1,11 +1,13 @@
 # distill-rag
 Distills all the information from a source/the internet to your own personal knowledge base where you can have access to knowledge that will otherwise take hours to consume on your computer that you can query anytime
 
-**Status:** milestones 1–3 of 6 are done (ingestion, chunking, hybrid search). Grounded Q&A, resume review and evaluation come next.
+**Status:** milestones 1–4 of 6 are done (ingestion, chunking, hybrid search, grounded Q&A). Resume review and evaluation come next.
 
 ## Setup
 
 Requires Python 3.11–3.13, and a [Voyage AI](https://dashboard.voyageai.com) API key for embeddings (`export VOYAGE_API_KEY=...`). The first 200M tokens are free; one 585-video channel is about 4M.
+
+`distill ask` also needs an [Anthropic API key](https://console.anthropic.com) (`export ANTHROPIC_API_KEY=...`). With Claude Opus 5.5 and 10 clips, a question costs about 2–4 cents.
 
 ```bash
 python3.13 -m venv .venv
@@ -29,6 +31,8 @@ distill chunk  -c configs/headless-headhunter.yaml --sample 2   # preview chunks
 distill index  -c configs/headless-headhunter.yaml              # chunk + embed (only new chunks cost anything)
 distill search -c configs/headless-headhunter.yaml "should I list my GPA"
 distill search -c configs/headless-headhunter.yaml "CI/CD" --mode keyword   # compare: vector | keyword | hybrid
+distill ask    -c configs/headless-headhunter.yaml "should I list my GPA?"            # answer with timestamp citations
+distill ask    -c configs/headless-headhunter.yaml "..." --quotes --show-clips         # see the evidence behind it
 distill status -c configs/headless-headhunter.yaml
 ```
 
@@ -58,6 +62,8 @@ config (YAML) ──► source adapter ──► Document / Segment ──► ch
 
 query ──► vector search (meaning) ─┐
       └─► keyword search (BM25) ───┴─► reciprocal rank fusion ──► max 2 per video ──► top k
+                                                                                             │
+answer with [n] citations ◄── Claude (answers only from the clips) ◄── clips as search_result blocks
 ```
 
 - **Shared format (`models.py`).** Every adapter produces `Document`s made of `Segment`s. In memory, a segment carries its text, a ready-made deep `link`, a human `label` ("5:12") and a sortable `position`, so later stages never branch on source type.
@@ -67,6 +73,8 @@ query ──► vector search (meaning) ─┐
 - **Embeddings (`embeddings.py`).** An `Embedder` interface with a Voyage AI provider (`voyage-4-lite`, 1024 dims) instead of a local model, which would mean ~1 GB of PyTorch and model files. Swapping providers is a config change plus one class. The `hash` provider works offline for tests (`--embedder hash`), but its quality is poor.
 - **Index (`index.py`).** Vectors are stored as float16 (~2 KB per chunk) and cached by a hash of each chunk's text, so re-indexing after new videos arrive embeds only the new chunks. A stale index, or one built with a different model, is detected rather than silently mixed.
 - **Hybrid search (`search.py`).** Vector search finds paraphrases, and BM25 finds exact terms (GPA, C++, CI/CD). They're fused by rank (RRF), which needs no score tuning, then capped at 2 results per video for diversity. `--mode` lets you compare them.
+- **Grounded answers (`ask.py`).** Each retrieved chunk is sent as a `search_result` content block with citations on, and each of its ~30-word spans is one text block inside it. A citation names the block it came from, so every cited sentence maps to a span and its timestamp link. The system prompt forbids outside knowledge and asks for a plain "not covered" when the clips don't answer; the code also flags any answer with no citations, whatever it says. The model and effort level are set in the config's `answer:` section, and server-side fallbacks are on in case the model declines.
+- **Query rewriting (`ask.py`).** People ask "how long should my resume be?", but he says "two pages, three pages, it doesn't matter". Search alone missed every one of those clips and the answer said "not covered". So before searching, Claude (at low effort, with structured output) writes 3 phrasings the way someone would say it out loud ("keep it to one page"). The original question and the phrasings each get a vector and a keyword ranking, and all of them are fused with RRF. This adds about a cent per question; `--no-rewrite` turns it off for comparison.
 - **Adapters (`sources/`).** Each adapter has two jobs: `list_items` (cheap, one request) and `fetch` (slow, one request per item). Keeping them apart is what makes resuming trivial: list everything, subtract what's on disk, fetch the rest.
 - **Error classes (`sources/base.py`).** `PermanentError` (no captions, members-only): recorded and skipped next time. `TransientError` (network): retried with backoff. `BlockedError` (rate limited): stops the whole run immediately.
 - **Boilerplate (`boilerplate.py`).** Text that repeats almost word for word in many videos (intros, ad reads, outros, a re-told explainer) is found with 8-word shingles. A repeated stretch counts only if it's at least 25 words long, so short catchphrases are kept. The first copy is kept and the repeats are dropped: for this channel that's ~1,000 scripted words per video, 23% of the text.

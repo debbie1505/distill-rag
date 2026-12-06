@@ -90,6 +90,26 @@ class RetrievalConfig:
             raise ValueError("retrieval settings must be positive")
 
 
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+
+
+@dataclass(frozen=True)
+class AnswerConfig:
+    model: str = "claude-opus-5-5"
+    effort: str = "medium"  # thinking depth: low | medium | high | xhigh | max
+    top_k: int = 10  # chunks sent to the model (~10 x 200 words)
+    max_tokens: int = 16000
+    rewrites: int = 3  # extra search phrasings written by the model before searching; 0 = off
+
+    def __post_init__(self) -> None:
+        if self.effort not in EFFORTS:
+            raise ValueError(f"effort must be one of {', '.join(EFFORTS)}")
+        if self.rewrites < 0:
+            raise ValueError("rewrites can't be negative")
+        if min(self.top_k, self.max_tokens) < 1:
+            raise ValueError("top_k and max_tokens must be positive")
+
+
 @dataclass(frozen=True)
 class Config:
     name: str
@@ -102,6 +122,7 @@ class Config:
     boilerplate: BoilerplateConfig = field(default_factory=BoilerplateConfig)
     embedding: EmbeddingConfig = field(default_factory=EmbeddingConfig)
     retrieval: RetrievalConfig = field(default_factory=RetrievalConfig)
+    answer: AnswerConfig = field(default_factory=AnswerConfig)
 
 
 class _StrictLoader(yaml.SafeLoader):
@@ -222,6 +243,8 @@ def load_config(path: str | Path) -> Config:
                         {"provider": str, "model": str, "dimensions": int, "batch_size": int})
     retrieval = section("retrieval", RetrievalConfig,
                         {"top_k": int, "candidates": int, "max_per_document": int})
+    answer = section("answer", AnswerConfig,
+                     {"model": str, "effort": str, "top_k": int, "max_tokens": int, "rewrites": int})
 
     return Config(
         name=name,
@@ -234,4 +257,5 @@ def load_config(path: str | Path) -> Config:
         boilerplate=boilerplate,
         embedding=embedding,
         retrieval=retrieval,
+        answer=answer,
     )
