@@ -19,23 +19,25 @@ pytest
 ## Usage
 
 A knowledge base is one YAML file in `configs/`:
-- `configs/headless-headhunter.yaml`: every video from one channel.
+- `configs/youtube-channel.yaml`: every video from one channel.
 - `configs/example-topic-search.yaml`: a topic across many creators (YouTube search, filtered and capped).
 
+Copy a template to `configs/<name>.local.yaml` (git-ignored, so your own knowledge bases stay out of the repo) and set the channel URL or search terms. The examples below use `configs/my-channel.local.yaml`.
+
 ```bash
-distill ingest -c configs/headless-headhunter.yaml --dry-run    # show what would be downloaded
-distill ingest -c configs/headless-headhunter.yaml --limit 20   # fetch up to 20 new items
-distill ingest -c configs/headless-headhunter.yaml               # fetch everything left
-distill ingest -c configs/headless-headhunter.yaml --retry-failed
-distill chunk  -c configs/headless-headhunter.yaml --sample 2   # preview chunks, print 2 examples
-distill index  -c configs/headless-headhunter.yaml              # chunk + embed (only new chunks cost anything)
-distill search -c configs/headless-headhunter.yaml "should I list my GPA"
-distill search -c configs/headless-headhunter.yaml "CI/CD" --mode keyword   # compare: vector | keyword | hybrid
-distill ask    -c configs/headless-headhunter.yaml "should I list my GPA?"            # answer with timestamp citations
-distill ask    -c configs/headless-headhunter.yaml "..." --quotes --show-clips         # see the evidence behind it
-distill review -c configs/headless-headhunter.yaml resume.tex --out review.txt   # every point cites a clip (~35 cents)
-distill eval   -c configs/headless-headhunter.yaml evals/headless-headhunter.yaml   # measure search + answers (~$1.35)
-distill status -c configs/headless-headhunter.yaml
+distill ingest -c configs/my-channel.local.yaml --dry-run    # show what would be downloaded
+distill ingest -c configs/my-channel.local.yaml --limit 20   # fetch up to 20 new items
+distill ingest -c configs/my-channel.local.yaml               # fetch everything left
+distill ingest -c configs/my-channel.local.yaml --retry-failed
+distill chunk  -c configs/my-channel.local.yaml --sample 2   # preview chunks, print 2 examples
+distill index  -c configs/my-channel.local.yaml              # chunk + embed (only new chunks cost anything)
+distill search -c configs/my-channel.local.yaml "should I list my GPA"
+distill search -c configs/my-channel.local.yaml "CI/CD" --mode keyword   # compare: vector | keyword | hybrid
+distill ask    -c configs/my-channel.local.yaml "should I list my GPA?"            # answer with timestamp citations
+distill ask    -c configs/my-channel.local.yaml "..." --quotes --show-clips         # see the evidence behind it
+distill review -c configs/my-channel.local.yaml resume.tex --out review.txt   # every point cites a clip (~35 cents)
+distill eval   -c configs/my-channel.local.yaml evals/resume-advice.yaml   # measure search + answers (~$1.35)
+distill status -c configs/my-channel.local.yaml
 ```
 
 Ingestion is resumable: rerun the same command and it fetches only what isn't on disk yet. Downloaded content goes to `data/` (git-ignored, because it belongs to the creator).
@@ -76,7 +78,7 @@ answer with [n] citations ◄── Claude (answers only from the clips) ◄─�
 - **Index (`index.py`).** Vectors are stored as float16 (~2 KB per chunk) and cached by a hash of each chunk's text, so re-indexing after new videos arrive embeds only the new chunks. A stale index, or one built with a different model, is detected rather than silently mixed.
 - **Hybrid search (`search.py`).** Vector search finds paraphrases, and BM25 finds exact terms (GPA, C++, CI/CD). They're fused by rank (RRF), which needs no score tuning, then capped at 2 results per video for diversity. `--mode` lets you compare them.
 - **Grounded answers (`ask.py`).** Each retrieved chunk is sent as a `search_result` content block with citations on, and each of its ~30-word spans is one text block inside it. A citation names the block it came from, so every cited sentence maps to a span and its timestamp link. The system prompt forbids outside knowledge and asks for a plain "not covered" when the clips don't answer; the code also flags any answer with no citations, whatever it says. The model and effort level are set in the config's `answer:` section, and server-side fallbacks are on in case the model declines.
-- **Query rewriting (`ask.py`).** People ask "how long should my resume be?", but he says "two pages, three pages, it doesn't matter". Search alone missed every one of those clips and the answer said "not covered". So before searching, Claude (at low effort, with structured output) writes 3 phrasings the way someone would say it out loud ("keep it to one page"). The original question and the phrasings each get a vector and a keyword ranking, and all of them are fused with RRF. This adds about a cent per question; `--no-rewrite` turns it off for comparison.
+- **Query rewriting (`ask.py`).** People ask "how long should my resume be?", but the creator says "two pages, three pages, it doesn't matter". Search alone missed every one of those clips and the answer said "not covered". So before searching, Claude (at low effort, with structured output) writes 3 phrasings the way someone would say it out loud ("keep it to one page"). The original question and the phrasings each get a vector and a keyword ranking, and all of them are fused with RRF. This adds about a cent per question; `--no-rewrite` turns it off for comparison.
 - **Resume review (`review.py`, `resume.py`).** Three steps. Claude reads the resume and plans about 12 review topics with search phrasings (structured output, low effort). Each topic retrieves its best clips, about 40 in total from different videos. Then Claude reviews the resume with those clips as citable search results, at high effort; a point with no supporting clip is left out, and the code lists any feedback bullet that ended up uncited. LaTeX is converted with a small brace-aware parser, the layout facts plain text loses (font, size) are passed along, and phone numbers and emails are redacted before anything is sent.
 - **Adapters (`sources/`).** Each adapter has two jobs: `list_items` (cheap, one request) and `fetch` (slow, one request per item). Keeping them apart is what makes resuming trivial: list everything, subtract what's on disk, fetch the rest.
 - **Error classes (`sources/base.py`).** `PermanentError` (no captions, members-only): recorded and skipped next time. `TransientError` (network): retried with backoff. `BlockedError` (rate limited): stops the whole run immediately.
@@ -86,7 +88,7 @@ answer with [n] citations ◄── Claude (answers only from the clips) ◄─�
 
 ## Evaluation
 
-`evals/headless-headhunter.yaml` has 30 questions I'd actually ask: 22 he answers and 8 he never covers. Each answerable question has an evidence regex that marks transcript text where he gives the answer, and every pattern was checked against all 17,529 chunks. The "not covered" questions were checked by reading every keyword match: he says he does interview prep on his Twitch streams, not in these videos, so interview questions make clean negatives. Grading is plain code, no judge model, and the graders have their own tests (including real answers, and "length doesn't matter" not counting as a refusal).
+The test set is a tech recruiter's YouTube channel: 585 videos of resume and job-search advice. `evals/resume-advice.yaml` has 30 questions I'd actually ask: 22 the creator answers and 8 the creator never covers. Each answerable question has an evidence regex that marks transcript text where the answer is given, and every pattern was checked against all 17,529 chunks. The "not covered" questions were checked by reading every keyword match: interview prep happens on the creator's live streams, not in these videos, so interview questions make clean negatives. Grading is plain code, no judge model, and the graders have their own tests (including real answers, and "length doesn't matter" not counting as a refusal).
 
 `distill eval` writes one row per question (grade, tokens, cost, time) plus a trace of the search phrasings, clips and answer, and resumes if interrupted. Results stay under `data/` because traces contain transcript text.
 
@@ -99,7 +101,7 @@ answer with [n] citations ◄── Claude (answers only from the clips) ◄─�
 | Hybrid (RRF) | 91% (20/22) | 0.73 |
 | **Hybrid + query rewriting** | **95% (21/22)** | **0.85** |
 
-On the 6 "hard" questions, whose wording doesn't match how he says it, hybrid found 5 and hybrid with rewriting found all 6. About $0.003 per question.
+On the 6 "hard" questions, whose wording doesn't match how the creator says it, hybrid found 5 and hybrid with rewriting found all 6. About $0.003 per question.
 
 **Answers** (all 30 through `distill ask`)
 
@@ -114,10 +116,10 @@ On the 6 "hard" questions, whose wording doesn't match how he says it, hybrid fo
 $1.29 for the run ($0.043 per question), median 8.9 s per question.
 
 What the numbers don't show:
-- The one "wrong clip" is a grader miss, not an answer miss: the bullet-point answer gives his what/how/why formula correctly, but he phrased it "the what, the how, and the why", which the evidence regex didn't anticipate. Regex grading undercounts.
-- Query rewriting can pull toward generic advice. For "How do I write a good bullet point?" it wrote "start each bullet with an action verb" and "add numbers to your bullet points", common resume advice rather than his words, and that search missed his formula. The answer step still got there because the original question is always searched too.
+- The one "wrong clip" is a grader miss, not an answer miss: the bullet-point answer gives the creator's what/how/why formula correctly, but the video phrases it "the what, the how, and the why", which the evidence regex didn't anticipate. Regex grading undercounts.
+- Query rewriting can pull toward generic advice. For "How do I write a good bullet point?" it wrote "start each bullet with an action verb" and "add numbers to your bullet points", common resume advice rather than the creator's words, and that search missed the formula. The answer step still got there because the original question is always searched too.
 - Hybrid alone didn't beat either single retriever here. Vector missed the bullet-formula and qualifications-placement questions; keyword missed resume length and summary; hybrid missed the same two as keyword and ranked the first match lowest (0.73). Fusing two rankings only helps when the right clip ranks well in at least one of them. Rewriting is what fixed both of keyword's misses. With 22 questions, these differences are within the confidence intervals.
-- A perfect answer score means this set is now too easy to measure improvements. Harder cases (questions he answers only once, or answers differently in different videos) are the next step.
+- A perfect answer score means this set is now too easy to measure improvements. Harder cases (questions answered only once, or answers differently in different videos) are the next step.
 
 ## Adding a source
 

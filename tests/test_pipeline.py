@@ -100,8 +100,8 @@ def test_store_rejects_unsafe_ids(tmp_path):
 # --- config ----------------------------------------------------------------
 
 def test_example_config_loads():
-    cfg = load_config(ROOT / "configs" / "headless-headhunter.yaml")
-    assert cfg.slug == "headless-headhunter"
+    cfg = load_config(ROOT / "configs" / "youtube-channel.yaml")
+    assert cfg.slug == "youtube-channel"
     assert cfg.sources[0].type == "youtube"
     assert cfg.sources[0].options["languages"] == ["en"]
 

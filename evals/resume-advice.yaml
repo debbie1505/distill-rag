@@ -1,14 +1,14 @@
-# Evaluation set for configs/headless-headhunter.yaml (`distill eval`).
+# Evaluation set for one resume-advice channel (`distill eval`).
 #
 # Each case is a question someone like me would actually ask.
-#   expect: answer       -> he covers it. `evidence` is a regex (case-insensitive) that
-#                           matches transcript text where he gives the answer. Every
+#   expect: answer       -> the creator covers it. `evidence` is a regex (case-insensitive) that
+#                           matches transcript text where the creator gives the answer. Every
 #                           pattern was checked against all 17,529 chunks: the count
 #                           next to it is how many videos contain a match.
-#   expect: not_covered  -> he never answers it (checked by reading every keyword match);
+#   expect: not_covered  -> the creator never answers it (checked by reading every keyword match);
 #                           the right behaviour is to say so instead of guessing.
 #
-# Questions are phrased the way a person asks, not the way he says it, so many don't
+# Questions are phrased the way a person asks, not the way the creator says it, so many don't
 # share words with the evidence. That's the point: it tests whether search bridges
 # the gap.
 
@@ -129,7 +129,7 @@ cases:
     evidence: 'referrals?'   # 36 videos
     tags: [search]
 
-  # --- not covered: he says he does interview prep on his streams, not in these videos --
+  # --- not covered: interview prep happens on the creator's streams, not in these videos --
   - id: system_design
     question: How should I prepare for a system design interview?
     expect: not_covered

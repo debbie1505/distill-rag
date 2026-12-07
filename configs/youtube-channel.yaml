@@ -1,5 +1,6 @@
-# One config = one knowledge base. Copy this file to build one for another creator or topic.
-name: Headless Headhunter
+# One config = one knowledge base: every video from one YouTube channel.
+# Copy this file to configs/<name>.local.yaml (git-ignored) and set the channel URL.
+name: Resume advice channel
 topic: >
   Resume writing and the software-engineering job search, from a tech recruiter
   who reviews resumes and explains what happens behind the scenes in hiring.
@@ -8,7 +9,7 @@ sources:
   - type: youtube
     # A channel tab, a playlist, or a single video URL all work.
     # The /videos tab leaves out Shorts and live streams.
-    url: https://www.youtube.com/@HeadlessHeadhunter/videos
+    url: https://www.youtube.com/@CHANNEL/videos   # replace @CHANNEL
     languages: [en]
     # limit: 50            # optional: only the newest N videos from this source
 
@@ -35,7 +36,7 @@ boilerplate:               # de-duplicate intros, ad reads and outros repeated a
   min_run_words: 25         # only stretches this long; short catchphrases are kept
 
 embedding:
-  provider: voyage          # needs VOYAGE_API_KEY; first 200M tokens free (this channel is ~4M)
+  provider: voyage          # needs VOYAGE_API_KEY; first 200M tokens free (a 585-video channel is ~4M)
   model: voyage-4-lite
   dimensions: 1024
 
