@@ -13,13 +13,13 @@ sources:
     min_duration_minutes: 5      # default 3, which skips Shorts
     # max_duration_minutes: 90
     min_views: 10000
-    # channels: ["@HeadlessHeadhunter"]      # only these creators
+    # channels: ["@CHANNEL"]                 # only these creators
     exclude_channels: []                     # never these creators
     languages: [en]
 
   # Mix in a whole channel too; a video found by both is downloaded once.
   # - type: youtube
-  #   url: https://www.youtube.com/@HeadlessHeadhunter/videos
+  #   url: https://www.youtube.com/@CHANNEL/videos
 
 ingest:
   delay_seconds: 10

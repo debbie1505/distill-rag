@@ -11,12 +11,12 @@ from distill_rag.evaluate import (EvalError, RunDir, first_match_rank, grade_ans
 
 @pytest.mark.parametrize("text, expected", [
     # real answers from `distill ask`
-    ("Headless Headhunter doesn't say how long (for example, how many pages) a new grad resume should be "
+    ("The recruiter doesn't say how long (for example, how many pages) a new grad resume should be "
      "in the clips that were found.\n\nThe closest related point is...", True),
-    ("Headless Headhunter doesn't cover negotiating equity at a startup in the clips that were found.", True),
+    ("The recruiter doesn't cover negotiating equity at a startup in the clips that were found.", True),
     ("Generally, include your GPA if it's 3.5 or higher; otherwise, leave it off.", False),
     # "doesn't matter" is an answer, not a refusal
-    ("Headless Headhunter says length doesn't matter, for new grads or anyone.", False),
+    ("The recruiter says length doesn't matter, for new grads or anyone.", False),
     ("He doesn't talk about mock interviews in these clips.", True),
     ("Cover letters don't matter much to him: he says nobody reads them.[1]", False),
     # only the first sentence counts: a caveat later on isn't a refusal
@@ -92,7 +92,7 @@ def test_case_file_validation(tmp_path):
 
 
 def test_real_eval_file_loads():
-    cases = load_cases("evals/headless-headhunter.yaml")
+    cases = load_cases("evals/resume-advice.yaml")
     assert len(cases) == 30 and sum(c.expect == "not_covered" for c in cases) == 8
 
 

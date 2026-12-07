@@ -326,7 +326,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("eval", help="measure search and answers against a question set (see evals/)")
     add_common(p)
-    p.add_argument("cases", help="eval file, e.g. evals/headless-headhunter.yaml")
+    p.add_argument("cases", help="eval file, e.g. evals/resume-advice.yaml")
     p.add_argument("--part", choices=["retrieval", "answers", "all"], default="all")
     p.add_argument("--only", help="comma-separated case ids to run (for a pilot)")
     p.add_argument("--variant", default="baseline", help="results folder name: baseline, v1, v2, ...")

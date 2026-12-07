@@ -7,5 +7,8 @@ __pycache__/
 # Downloaded content belongs to its creators: never commit it.
 data/
 
+# Your own knowledge bases (copied from a template in configs/)
+configs/*.local.yaml
+
 # Secrets
 .env
