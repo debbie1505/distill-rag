@@ -44,6 +44,7 @@ class Source:
     label: str  # e.g. "16:09"
     link: str  # deep link to that moment
     quote: str  # the transcript text Claude cited
+    chunk_id: str = ""  # which retrieved chunk it came from
 
 
 @dataclass
@@ -54,6 +55,7 @@ class Answer:
     output_tokens: int = 0
     model: str = ""
     fallback_model: str | None = None  # set if a fallback model served the answer
+    stop_reason: str = ""
 
     @property
     def grounded(self) -> bool:
@@ -138,7 +140,7 @@ def render(message, chunks: list[Chunk]) -> Answer:
                 chunk = chunks[cite.search_result_index]
                 span = chunk.spans[cite.start_block_index]
                 numbers[key] = len(sources) + 1
-                sources.append(Source(numbers[key], chunk.title, span.label, span.link, cite.cited_text.strip()))
+                sources.append(Source(numbers[key], chunk.title, span.label, span.link, cite.cited_text.strip(), chunk.id))
             if numbers[key] not in marks:
                 marks.append(numbers[key])
         # Put the markers right after the cited words, before any trailing line break.
@@ -157,6 +159,7 @@ def render(message, chunks: list[Chunk]) -> Answer:
         output_tokens=usage.output_tokens,
         model=message.model,
         fallback_model=fallback,
+        stop_reason=message.stop_reason or "",
     )
 
 
@@ -263,3 +266,28 @@ def ask(config: Config, question: str, chunks: list[Chunk], client=None) -> Answ
             return stream.get_final_message()
 
     return render(_call(config, run), chunks)
+
+
+@dataclass
+class QA:
+    """Everything one `distill ask` produced: what was searched, what was found, the answer."""
+    question: str
+    queries: list[str]
+    chunks: list[Chunk]
+    answer: Answer
+
+
+def answer_question(config: Config, retriever, question: str, client=None, k: int | None = None,
+                    log=lambda _msg: None) -> QA:
+    """The whole `distill ask` pipeline: rewrite, search, answer. The eval calls this too."""
+    client = client or make_client()
+    queries, rw_in, rw_out = rewrite_queries(config, question, client)
+    if len(queries) > 1:
+        log("Searching for: " + "; ".join(f'"{q}"' for q in queries))
+    hits = retriever.search(queries, k=k or config.answer.top_k)
+    log(f"{len(hits)} clips found in {config.name}, asking {config.answer.model}...\n")
+    chunks = [h.chunk for h in hits]
+    answer = ask(config, question, chunks, client=client)
+    answer.input_tokens += rw_in
+    answer.output_tokens += rw_out
+    return QA(question, queries, chunks, answer)

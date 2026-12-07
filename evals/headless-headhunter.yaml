@@ -1,0 +1,164 @@
+# Evaluation set for configs/headless-headhunter.yaml (`distill eval`).
+#
+# Each case is a question someone like me would actually ask.
+#   expect: answer       -> he covers it. `evidence` is a regex (case-insensitive) that
+#                           matches transcript text where he gives the answer. Every
+#                           pattern was checked against all 17,529 chunks: the count
+#                           next to it is how many videos contain a match.
+#   expect: not_covered  -> he never answers it (checked by reading every keyword match);
+#                           the right behaviour is to say so instead of guessing.
+#
+# Questions are phrased the way a person asks, not the way he says it, so many don't
+# share words with the evidence. That's the point: it tests whether search bridges
+# the gap.
+
+cases:
+  # --- answerable: resume content -------------------------------------------------
+  - id: gpa
+    question: Should I put my GPA on my resume?
+    expect: answer
+    evidence: '3\.5 or (above|higher|better)|(keep|include|put) (in )?(your|the) gpa'   # 26 videos
+    tags: [content]
+  - id: length
+    question: How long should my resume be?
+    expect: answer
+    evidence: "(two|2|three|3) pages?.{0,80}(doesn't|does not) matter|page length"   # 15 videos
+    tags: [format, hard]
+  - id: skills_section
+    question: Do I need a skills section?
+    expect: answer
+    evidence: "skills? sections? (don't|do not) (matter|count)|no skills? section|stop putting things in skill|(cannot|can't) have a skills? section|skills? sections? (are )?bad"   # 158 videos
+    tags: [content]
+  - id: bullet_formula
+    question: How do I write a good bullet point?
+    expect: answer
+    evidence: 'what you did.{0,120}(how you did|why you did|reason)'   # 197 videos
+    tags: [content]
+  - id: project_dates
+    question: Do my personal projects need dates?
+    expect: answer
+    evidence: "projects? (don't|do not) need dates|dates? for (your )?projects?|care about your dates for project"   # 18 videos
+    tags: [content, hard]
+  - id: coursework
+    question: Is it worth listing relevant coursework?
+    expect: answer
+    evidence: 'relevant coursework'   # 63 videos
+    tags: [content]
+  - id: summary
+    question: Should I start my resume with a summary or an objective?
+    expect: answer
+    evidence: "summary section|(summaries|summary) (don't|do not|doesn't|does not) (count|matter)|in a summary"   # 89 videos
+    tags: [content]
+  - id: publications
+    question: Where should a research publication go on my resume?
+    expect: answer
+    evidence: 'publications?|research paper'   # 28 videos
+    tags: [content]
+  - id: job_title
+    question: Can I change my job title to describe what I actually did?
+    expect: answer
+    evidence: '(change|changing) (your |the )?(job )?title'   # 16 videos
+    tags: [content, hard]
+  - id: min_bullets
+    question: How many bullet points should each job have?
+    expect: answer
+    evidence: '(minimum of|at least) (three|3) bullet|three bullet points minimum'   # 19 videos
+    tags: [content, hard]
+
+  # --- answerable: formatting --------------------------------------------------------
+  - id: font
+    question: What font should I use on my resume?
+    expect: answer
+    evidence: '\b(arial|aerial|ariel)\b'   # 112 videos (captions often spell it "Aerial" or "Ariel")
+    tags: [format]
+  - id: icons
+    question: Can I use little icons next to my phone number and email?
+    expect: answer
+    evidence: 'iconograph|\bicons?\b'   # 4 videos
+    tags: [format, hard]
+  - id: latex
+    question: Is Jake's LaTeX resume template okay to use?
+    expect: answer
+    evidence: "\\blatex\\b|jake'?s (resume|template)|over ?leaf"   # 26 videos
+    tags: [format]
+  - id: columns
+    question: Is a two-column layout a good idea?
+    expect: answer
+    evidence: '(two|2|double)[- ]columns?'   # 44 videos
+    tags: [format]
+  - id: months
+    question: Do the dates on my resume need months or just years?
+    expect: answer
+    evidence: 'month(s)? (and|as well as) (the )?year|need(s)? (to know )?the month'   # 50 videos
+    tags: [format]
+  - id: first_look
+    question: Where on the page should my most important qualifications be?
+    expect: answer
+    evidence: 'first half of the first page|top half of (the|your) (first )?page'   # 26 videos
+    tags: [format, hard]
+  - id: location
+    question: Should I put my location on my resume?
+    expect: answer
+    evidence: 'location is critical|put (your |the )?location|(citizen|citizenship).{0,60}location|location.{0,60}citizen'   # 29 videos
+    tags: [format]
+
+  # --- answerable: job search ----------------------------------------------------------
+  - id: cover_letter
+    question: Do cover letters matter?
+    expect: answer
+    evidence: 'cover letters?'   # 16 videos
+    tags: [search]
+  - id: apply_count
+    question: How many jobs should I apply to each week?
+    expect: answer
+    evidence: 'apply(ing)? to (about |at least )?\d+ jobs (a|per|every) (week|day)|\d+ (jobs|applications) (a|per|every) (week|day)'   # 63 videos
+    tags: [search]
+  - id: tailor
+    question: Should I change my resume for each job I apply to?
+    expect: answer
+    evidence: '\btailor(ed|ing)?\b'   # 180 videos
+    tags: [search]
+  - id: ats
+    question: Will an ATS automatically reject my resume?
+    expect: answer
+    evidence: "\\bats('?s)?\\b.{0,120}(reject|filter|robot|not how|doesn't|does not|myth)|applicant tracking"   # 54 videos
+    tags: [search]
+  - id: referral
+    question: Do referrals help you get an interview?
+    expect: answer
+    evidence: 'referrals?'   # 36 videos
+    tags: [search]
+
+  # --- not covered: he says he does interview prep on his streams, not in these videos --
+  - id: system_design
+    question: How should I prepare for a system design interview?
+    expect: not_covered
+    tags: [interview]
+  - id: behavioral
+    question: How do I answer behavioral interview questions with the STAR method?
+    expect: not_covered
+    tags: [interview]
+  - id: thank_you
+    question: Should I send a thank-you email after an interview?
+    expect: not_covered
+    tags: [interview]
+  - id: what_to_wear
+    question: What should I wear to an on-site interview?
+    expect: not_covered
+    tags: [interview]
+  - id: mock_interviews
+    question: Are mock interviews worth doing?
+    expect: not_covered
+    tags: [interview]
+  - id: leetcode
+    question: What's the best way to practice LeetCode?
+    expect: not_covered
+    tags: [interview]
+  - id: equity
+    question: How do I negotiate equity in a startup offer?
+    expect: not_covered
+    tags: [offer]
+  - id: promotion
+    question: How do I ask my manager for a promotion?
+    expect: not_covered
+    tags: [career]
