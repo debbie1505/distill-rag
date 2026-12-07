@@ -9,7 +9,8 @@ from pathlib import Path
 
 import dataclasses
 
-from .ask import Answer, AnswerError, ask, make_client, rewrite_queries
+from .ask import Answer, AnswerError, answer_question, make_client
+from .evaluate import EvalError, RunDir, load_cases, run_answers, run_retrieval, summarize, write_state
 from .resume import ResumeError, load_resume
 from .review import gather_evidence, plan_topics, review, uncited_points
 from .boilerplate import strip_boilerplate
@@ -168,22 +169,17 @@ def cmd_ask(args) -> int:
     k = args.k or config.answer.top_k
     if args.no_rewrite:
         config = dataclasses.replace(config, answer=dataclasses.replace(config.answer, rewrites=0))
-    client = make_client()
-    queries, rw_in, rw_out = rewrite_queries(config, args.question, client)
-    if len(queries) > 1:
-        print("Searching for: " + "; ".join(f'"{q}"' for q in queries), file=sys.stderr)
-    hits = retriever.search(queries, k=k)
-    print(f"{len(hits)} clips found in {config.name}, asking {config.answer.model}...\n", file=sys.stderr)
-    answer = ask(config, args.question, [h.chunk for h in hits], client=client)
+    qa = answer_question(config, retriever, args.question, k=k, log=lambda m: print(m, file=sys.stderr))
+    answer, hits = qa.answer, qa.chunks
 
     _print_answer(answer, args.quotes)
     if not answer.sources and hits:
         print("\n(No citations: this answer isn't backed by any clip, so treat it as \"not covered\".)")
     if args.show_clips:
         print("\nClips sent to the model:")
-        for n, h in enumerate(hits, start=1):
-            print(f"  {n}. {h.chunk.title}  [{h.chunk.label}]  {h.chunk.link}")
-    _print_cost(answer, rw_in, rw_out)
+        for n, c in enumerate(hits, start=1):
+            print(f"  {n}. {c.title}  [{c.label}]  {c.link}")
+    _print_cost(answer)
     return 0
 
 
@@ -244,6 +240,38 @@ def cmd_review(args) -> int:
     return 0
 
 
+def cmd_eval(args) -> int:
+    config = load_config(args.config)
+    store = _store_for(config, args.data_dir)
+    cases = load_cases(args.cases)
+    if args.only:
+        wanted = {x.strip() for x in args.only.split(",")}
+        unknown = wanted - {c.id for c in cases}
+        if unknown:
+            raise EvalError(f"unknown case id(s): {', '.join(sorted(unknown))}")
+        cases = [c for c in cases if c.id in wanted]
+    retriever = Retriever(Index.load(store.root), _embedder_for(config, None), config.retrieval)
+    client = make_client()
+    parts = ["retrieval", "answers"] if args.part == "all" else [args.part]
+    for part in parts:
+        flow = store.root / "evals" / part
+        write_state(flow, part)
+        run = RunDir(flow / args.variant, fresh=args.fresh)
+        n = sum(c.expect == "answer" for c in cases) if part == "retrieval" else len(cases)
+        print(f"\n== {part}: {n} cases -> {run.root}", file=sys.stderr)
+        if part == "retrieval":
+            run_retrieval(config, retriever, cases, run, client, k=config.answer.top_k)
+        else:
+            run_answers(config, retriever, cases, run, client, workers=args.workers)
+        ids = {c.id for c in cases}
+        rows = [r for r in run.rows() if r["prompt_id"] in ids]
+        print()
+        print("\n".join(summarize(rows, part)))
+        if run.errors.is_file():
+            print(f"  (failed attempts are listed in {run.errors})")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="distill", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -296,6 +324,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", help="also save the review to this file")
     p.set_defaults(func=cmd_review)
 
+    p = sub.add_parser("eval", help="measure search and answers against a question set (see evals/)")
+    add_common(p)
+    p.add_argument("cases", help="eval file, e.g. evals/headless-headhunter.yaml")
+    p.add_argument("--part", choices=["retrieval", "answers", "all"], default="all")
+    p.add_argument("--only", help="comma-separated case ids to run (for a pilot)")
+    p.add_argument("--variant", default="baseline", help="results folder name: baseline, v1, v2, ...")
+    p.add_argument("--fresh", action="store_true", help="discard earlier results for this variant instead of resuming")
+    p.add_argument("--workers", type=int, default=4, help="questions answered in parallel")
+    p.set_defaults(func=cmd_eval)
+
     p = sub.add_parser("status", help="show what is stored for a knowledge base")
     add_common(p)
     p.set_defaults(func=cmd_status)
@@ -309,7 +347,7 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"Config error: {exc}", file=sys.stderr)
         return 1
-    except (AnswerError, EmbeddingError, IndexNotReady, ProxyError, ResumeError) as exc:
+    except (AnswerError, EmbeddingError, EvalError, IndexNotReady, ProxyError, ResumeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 

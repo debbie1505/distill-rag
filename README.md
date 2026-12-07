@@ -1,7 +1,7 @@
 # distill-rag
 Distills all the information from a source/the internet to your own personal knowledge base where you can have access to knowledge that will otherwise take hours to consume on your computer that you can query anytime
 
-**Status:** milestones 1–5 of 6 are done (ingestion, chunking, hybrid search, grounded Q&A, resume review). Evaluation comes next.
+**Status:** all 6 milestones are done: ingestion, chunking, hybrid search, grounded Q&A, resume review and evaluation. See [Evaluation](#evaluation) for the numbers.
 
 ## Setup
 
@@ -34,6 +34,7 @@ distill search -c configs/headless-headhunter.yaml "CI/CD" --mode keyword   # co
 distill ask    -c configs/headless-headhunter.yaml "should I list my GPA?"            # answer with timestamp citations
 distill ask    -c configs/headless-headhunter.yaml "..." --quotes --show-clips         # see the evidence behind it
 distill review -c configs/headless-headhunter.yaml resume.tex --out review.txt   # every point cites a clip (~35 cents)
+distill eval   -c configs/headless-headhunter.yaml evals/headless-headhunter.yaml   # measure search + answers (~$1.35)
 distill status -c configs/headless-headhunter.yaml
 ```
 
@@ -82,6 +83,41 @@ answer with [n] citations ◄── Claude (answers only from the clips) ◄─�
 - **Boilerplate (`boilerplate.py`).** Text that repeats almost word for word in many videos (intros, ad reads, outros, a re-told explainer) is found with 8-word shingles. A repeated stretch counts only if it's at least 25 words long, so short catchphrases are kept. The first copy is kept and the repeats are dropped: for this channel that's ~1,000 scripted words per video, 23% of the text.
 - **Proxy (`proxy.py`).** Optional Webshare or generic proxy for transcript requests only; credentials come from environment variables.
 - **Storage (`store.py`).** One JSON file per document, written to a temp file and then renamed, so a crash or Ctrl-C never leaves a half-written file.
+
+## Evaluation
+
+`evals/headless-headhunter.yaml` has 30 questions I'd actually ask: 22 he answers and 8 he never covers. Each answerable question has an evidence regex that marks transcript text where he gives the answer, and every pattern was checked against all 17,529 chunks. The "not covered" questions were checked by reading every keyword match: he says he does interview prep on his Twitch streams, not in these videos, so interview questions make clean negatives. Grading is plain code, no judge model, and the graders have their own tests (including real answers, and "length doesn't matter" not counting as a refusal).
+
+`distill eval` writes one row per question (grade, tokens, cost, time) plus a trace of the search phrasings, clips and answer, and resumes if interrupted. Results stay under `data/` because traces contain transcript text.
+
+**Search** (22 answerable questions; is a clip with the answer in the top 10?)
+
+| Mode | hit@10 | Mean reciprocal rank |
+|---|---|---|
+| Vector only | 91% (20/22) | 0.74 |
+| Keyword only (BM25) | 91% (20/22) | 0.81 |
+| Hybrid (RRF) | 91% (20/22) | 0.73 |
+| **Hybrid + query rewriting** | **95% (21/22)** | **0.85** |
+
+On the 6 "hard" questions, whose wording doesn't match how he says it, hybrid found 5 and hybrid with rewriting found all 6. About $0.003 per question.
+
+**Answers** (all 30 through `distill ask`)
+
+| Metric | Result | 95% CI |
+|---|---|---|
+| Correct overall | 100% (30/30) | 89–100% |
+| Covered: answered with citations | 100% (22/22) | 85–100% |
+| Covered: cites a clip with the answer | 95% (21/22) | 78–99% |
+| Not covered: said so | 100% (8/8) | 68–100% |
+| Not covered: answered anyway | 0% (0/8) | 0–32% |
+
+$1.29 for the run ($0.043 per question), median 8.9 s per question.
+
+What the numbers don't show:
+- The one "wrong clip" is a grader miss, not an answer miss: the bullet-point answer gives his what/how/why formula correctly, but he phrased it "the what, the how, and the why", which the evidence regex didn't anticipate. Regex grading undercounts.
+- Query rewriting can pull toward generic advice. For "How do I write a good bullet point?" it wrote "start each bullet with an action verb" and "add numbers to your bullet points", common resume advice rather than his words, and that search missed his formula. The answer step still got there because the original question is always searched too.
+- Hybrid alone didn't beat either single retriever here. Vector missed the bullet-formula and qualifications-placement questions; keyword missed resume length and summary; hybrid missed the same two as keyword and ranked the first match lowest (0.73). Fusing two rankings only helps when the right clip ranks well in at least one of them. Rewriting is what fixed both of keyword's misses. With 22 questions, these differences are within the confidence intervals.
+- A perfect answer score means this set is now too easy to measure improvements. Harder cases (questions he answers only once, or answers differently in different videos) are the next step.
 
 ## Adding a source
 
